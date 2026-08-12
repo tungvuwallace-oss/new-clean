@@ -1,48 +1,29 @@
 name: Build macOS Installer
-
 on:
   workflow_dispatch: {}
-
 jobs:
   build:
     strategy:
       matrix:
         include:
-          - runner: macos-14      # Apple Silicon (M-series) — native ARM64 build
+          - runner: macos-14
             arch: apple-silicon
-          - runner: macos-13      # Intel — native x86_64 build
+          - runner: macos-13
             arch: intel
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: Lấy mã nguồn
-        uses: actions/checkout@v4
-
-      - name: Cài Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - name: Cài Rust (MSVC không cần trên macOS)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust (tăng tốc build lần sau)
-        uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
         with:
-          workspaces: personal-data-layer/src-tauri
-
-      - name: Cài thư viện frontend
-        working-directory: personal-data-layer
-        run: npm install
-
-      # Model embedding KHÔNG gói sẵn (installer nhẹ hơn). App tự tải model
-      # ~465MB lần đầu chạy trên máy người dùng (cần internet một lần).
-      - name: Build installer macOS (.dmg) — native, không gộp kiến trúc
-        working-directory: personal-data-layer
-        run: npm run tauri build
-
-      - name: Tải file .dmg lên (artifact để tải về)
-        uses: actions/upload-artifact@v4
+          workspaces: src-tauri
+      - run: npm install
+      - run: npm run tauri build
+      - uses: actions/upload-artifact@v4
         with:
           name: Asoka-macOS-${{ matrix.arch }}
-          path: personal-data-layer/src-tauri/target/release/bundle/dmg/*.dmg
+          path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
