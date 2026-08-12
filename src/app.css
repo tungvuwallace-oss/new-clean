@@ -1,0 +1,111 @@
+/* ============================================================
+   Personal Data Layer — base styles & design tokens
+   Direction: Apple / macOS idiom — SF system type, neutral
+   grays, hairlines, translucency (vibrancy), restrained accent.
+   Fonts stay OS-native (R2 offline): -apple-system = SF Pro on Mac.
+   ============================================================ */
+
+:root {
+  /* Surfaces — apple.com neutral grays */
+  --bg: #f5f5f7;
+  --panel: #ffffff;
+  --sidebar: rgba(246, 246, 248, 0.72);
+  --elevated: rgba(255, 255, 255, 0.86);
+
+  /* Ink — Apple's near-black + graphite secondaries */
+  --ink: #1d1d1f;
+  --ink-soft: #6e6e73;
+  --ink-faint: #86868b;
+
+  /* Hairlines — soft, low-contrast like macOS separators */
+  --line: rgba(0, 0, 0, 0.09);
+  --line-strong: rgba(0, 0, 0, 0.14);
+
+  /* Accent — brand pine/teal, kept as the single accent */
+  --accent: #2f6f5e;
+  --accent-ink: #235749;
+  --accent-tint: rgba(47, 111, 94, 0.1);
+  --accent-tint-strong: rgba(47, 111, 94, 0.16);
+
+  /* Controls */
+  --track: #e8e8ea; /* segmented-control track */
+  --warn: #bf5a26;
+
+  /* Shape — Apple's continuous-corner feel */
+  --radius-lg: 14px;
+  --radius: 10px;
+  --radius-sm: 7px;
+
+  /* Elevation */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 1px rgba(0, 0, 0, 0.03);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.08);
+
+  /* Type — SF on Mac; Noto Sans backup for Vietnamese coverage */
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas,
+    monospace;
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-ui);
+  color: var(--ink);
+  background: var(--bg);
+  font-size: 13.5px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  overflow: hidden;
+}
+
+#app {
+  height: 100vh;
+}
+
+/* Quiet spaced micro-label for section headers (macOS sidebar style) */
+.eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+input {
+  font-family: inherit;
+}
+
+/* Visible keyboard focus everywhere (a11y floor) */
+:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

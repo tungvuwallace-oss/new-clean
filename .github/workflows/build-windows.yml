@@ -1,0 +1,45 @@
+name: Build Windows Installer
+
+# Chạy khi bạn bấm nút "Run workflow" trong tab Actions, hoặc khi push tag vX.Y.Z
+on:
+  workflow_dispatch: {}
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Lấy mã nguồn
+        uses: actions/checkout@v4
+
+      - name: Cài Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Cài Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust (tăng tốc build lần sau)
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Cài thư viện frontend
+        run: npm install
+
+      # Model embedding KHÔNG gói sẵn ở đây (để installer nhẹ). App sẽ tự tải
+      # model ~465MB lần đầu chạy trên máy người dùng (cần internet một lần).
+      # resources/models đã có README nên tauri build không lỗi thiếu resource.
+
+      - name: Build installer Windows (.exe / NSIS)
+        run: npm run tauri build
+
+      - name: Tải file .exe lên (artifact để tải về)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Asoka-Windows-Installer
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
