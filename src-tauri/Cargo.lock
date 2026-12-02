@@ -3534,6 +3534,7 @@ dependencies = [
  "calamine",
  "csv",
  "fastembed",
+ "image",
  "pdf-extract",
  "quick-xml 0.30.0",
  "regex",

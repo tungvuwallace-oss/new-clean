@@ -456,6 +456,17 @@ pub fn propose_rule_sort(folder: &str, mode: &str) -> Vec<RuleSortItem> {
     out
 }
 
+/// Extensions of downloads still in progress (Chrome, Firefox, Safari, Edge,
+/// Opera, torrent clients). Never moved by automatic rules.
+const PARTIAL_EXTS: &[&str] = &[
+    "crdownload", "part", "partial", "download", "opdownload", "tmp", "temp", "!ut", "aria2",
+];
+
+fn is_partial_download(name: &str) -> bool {
+    let lname = name.to_ascii_lowercase();
+    PARTIAL_EXTS.iter().any(|e| lname.ends_with(&format!(".{e}")))
+}
+
 // ---------------------------------------------------------------------------
 // Apply / undo sort
 // ---------------------------------------------------------------------------
@@ -664,6 +675,26 @@ pub fn undo_sort(folder: &str) -> Result<UndoReport, String> {
     Ok(UndoReport { restored, remaining: remaining.len() })
 }
 
+/// Automatic rule (e.g. "keep Downloads sorted by type"): sort the files
+/// directly inside `folder` that are at least `min_age_secs` old and are not
+/// downloads in progress. Same safety as a manual sort (scope check, no
+/// overwrite) and every move goes to the same undo log.
+pub fn auto_sort(folder: &str, mode: &str, min_age_secs: i64, now: i64) -> Result<ApplyReport, String> {
+    let plan: Vec<MovePlan> = propose_rule_sort(folder, mode)
+        .into_iter()
+        .filter(|it| !is_partial_download(&it.name))
+        .filter(|it| {
+            let mt = fs::metadata(&it.path).map(|m| mtime_of(&m)).unwrap_or(now);
+            now - mt >= min_age_secs
+        })
+        .map(|it| MovePlan { from: it.path, topic: it.topic })
+        .collect();
+    if plan.is_empty() {
+        return Ok(ApplyReport::default());
+    }
+    apply_sort(folder, &plan)
+}
+
 pub fn has_undo(folder: &str) -> bool {
     fs::canonicalize(folder).map(|r| r.join(UNDO_FILE).exists()).unwrap_or(false)
 }
@@ -759,6 +790,26 @@ mod tests {
         assert_eq!(plain_path(Path::new(r"\\?\C:\Users\a")), PathBuf::from(r"C:\Users\a"));
         assert_eq!(plain_path(Path::new(r"\\?\UNC\srv\share\x")), PathBuf::from(r"\\srv\share\x"));
         assert_eq!(plain_path(Path::new("/Users/a")), PathBuf::from("/Users/a"));
+    }
+
+    #[test]
+    fn auto_sort_skips_partial_and_recent_files() {
+        let d = tmpdir("auto");
+        write(&d.join("old.pdf"), b"1");
+        write(&d.join("video.mp4.crdownload"), b"2");
+        write(&d.join("new.jpg"), b"3");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        // Pretend "now" is 1h later, except new.jpg which we touch "now+1h".
+        let later = now + 3600;
+        let f = fs::File::options().write(true).open(d.join("new.jpg")).unwrap();
+        f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(later as u64)).unwrap();
+        let rep = auto_sort(d.to_str().unwrap(), "type", 600, later).unwrap();
+        assert_eq!(rep.done.len(), 1);
+        assert!(d.join("Tai lieu/old.pdf").exists());
+        assert!(d.join("video.mp4.crdownload").exists());
+        assert!(d.join("new.jpg").exists());
+        assert!(is_partial_download("A.PART") && !is_partial_download("report.pdf"));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -3,11 +3,15 @@
     pickFolder,
     scanFilesDeep,
     findDuplicates,
+    findSimilarImages,
+    onSimilarProgress,
     moveToTrash,
     revealInFileManager,
     osPlatform,
     type FileMeta,
+    type SimilarImage,
   } from "../bridge";
+  import { history, initActivity, recordActivity, clearHistory, type Activity } from "../stores/activity";
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -15,7 +19,19 @@
   import { onMount } from "svelte";
 
   let isMac = $state(true);
-  onMount(async () => { isMac = (await osPlatform()) === "macos"; });
+  onMount(async () => {
+    void initActivity();
+    isMac = (await osPlatform()) === "macos";
+  });
+
+  /** Thumbnail URL for a local file (empty outside Tauri, e.g. browser preview). */
+  function thumbSrc(path: string): string {
+    try {
+      return convertFileSrc(path);
+    } catch {
+      return "";
+    }
+  }
 
   function openFDA() {
     // Deep-link to the Full Disk Access pane in System Settings (macOS).
@@ -36,10 +52,29 @@
   let skippedProtected = $state(0);
   let scanning = $state(false);
   let analyzing = $state(false);
-  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types" | "empty">("suggest");
+  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types" | "empty" | "similar" | "history">("suggest");
   let selected = $state<Record<string, boolean>>({});
   let dupeGroups = $state<{ key: string; files: FileMeta[] }[]>([]);
   let dupeError = $state("");
+
+  // Similar images (perceptual hash) — on demand, it decodes every photo.
+  let simState = $state<"idle" | "running" | "done" | "error">("idle");
+  let simProg = $state({ done: 0, total: 0 });
+  let simInfo = $state({ scanned: 0, failed: 0, truncated: false });
+  let simErr = $state("");
+  let similarRaw = $state<{ files: SimilarImage[] }[]>([]);
+  const IMG_ANY_RE = /\.(jpe?g|png|webp|gif|bmp|tiff?)$/i;
+  const imageCount = $derived(files.reduce((n, f) => n + (IMG_ANY_RE.test(f.name) ? 1 : 0), 0));
+  // Extra byte-identical copies are already offered under "Duplicates" — hide
+  // them here so the same file is not suggested twice.
+  const similarGroups = $derived.by(() => {
+    const extraCopies = new Set(dupeGroups.flatMap((g) => g.files.slice(1).map((f) => f.path)));
+    return similarRaw
+      .map((g) => ({ files: g.files.filter((f) => !extraCopies.has(f.path)) }))
+      .filter((g) => g.files.length > 1);
+  });
+  const similarReclaim = $derived(similarGroups.reduce((s, g) => s + g.files.slice(1).reduce((a, f) => a + f.size, 0), 0));
+  const similarCount = $derived(similarGroups.reduce((s, g) => s + g.files.length - 1, 0));
   let previewPath = $state<string | null>(null);
 
   const bigFiles = $derived([...files].filter((f) => f.size >= BIG).sort((a, b) => b.size - a.size));
@@ -70,6 +105,8 @@
     selected = {};
     dupeGroups = [];
     dupeError = "";
+    similarRaw = [];
+    simState = "idle";
     trashMsg = "";
     view = "suggest";
     try {
@@ -125,6 +162,34 @@
     view = "junk";
   }
   function goTypes() { selected = {}; view = "types"; }
+  async function runSimilar() {
+    if (simState === "running") return;
+    simState = "running";
+    simErr = "";
+    simProg = { done: 0, total: imageCount };
+    const unlisten = await onSimilarProgress((p) => (simProg = p));
+    try {
+      const rep = await findSimilarImages(files);
+      similarRaw = rep.groups;
+      simInfo = { scanned: rep.scanned, failed: rep.failed, truncated: rep.truncated };
+      simState = "done";
+    } catch (e) {
+      simErr = String(e);
+      simState = "error";
+    } finally {
+      unlisten();
+    }
+  }
+  function goSimilar() { selected = {}; view = "similar"; } // nothing pre-selected: similar ≠ identical
+  function goHistory() { selected = {}; previewPath = null; view = "history"; }
+  function backFromHistory() { view = "suggest"; }
+
+  function histText(a: Activity): string {
+    const name = a.folder.split(/[\\/]/).filter(Boolean).pop() ?? a.folder;
+    const base = tr("hist." + a.kind, { n: a.count, size: formatBytes(a.bytes ?? 0), folder: name });
+    return a.note ? `${base} (${a.note})` : base;
+  }
+
   function goEmpty() {
     const presel: Record<string, boolean> = {};
     for (const d of emptyDirs) presel[d] = true;
@@ -173,7 +238,8 @@
 
   /** Duplicate groups where the user ticked EVERY copy — trashing would lose the file. */
   function groupsFullySelected(sel: Set<string>) {
-    return dupeGroups.filter((g) => g.files.every((f) => sel.has(f.path)));
+    const groups: { files: { path: string; name: string }[] }[] = [...dupeGroups, ...similarGroups];
+    return groups.filter((g) => g.files.every((f) => sel.has(f.path)));
   }
 
   async function trashSelected() {
@@ -199,6 +265,14 @@
     }
     // Only remove items that ACTUALLY reached the trash.
     const gone = new Set(result.moved);
+    const movedBytes = result.moved.reduce((s, p) => s + (sizeByPath.get(p) ?? 0), 0);
+    recordActivity({
+      kind: "trash",
+      folder: folder ?? "",
+      count: result.moved.length,
+      bytes: movedBytes,
+      note: result.failed.length ? tr("hist.failed", { n: result.failed.length }) : undefined,
+    });
     // Trashed empty folders may still hold .DS_Store-style junk listed in `files`.
     const movedDirs = result.moved.filter((d) => emptyDirs.includes(d));
     const isGone = (p: string) =>
@@ -206,6 +280,7 @@
     files = files.filter((f) => !isGone(f.path));
     emptyDirs = emptyDirs.filter((d) => !gone.has(d));
     dupeGroups = dupeGroups.map((g) => ({ ...g, files: g.files.filter((f) => !gone.has(f.path)) })).filter((g) => g.files.length > 1);
+    similarRaw = similarRaw.map((g) => ({ files: g.files.filter((f) => !gone.has(f.path)) })).filter((g) => g.files.length > 1);
     selected = {};
     if (result.failed.length > 0) {
       // Surface why (commonly macOS Full Disk Access not granted).
@@ -217,6 +292,7 @@
     }
     if (view === "dupes" && dupeGroups.length === 0) view = "suggest";
     if (view === "empty" && emptyDirs.length === 0) view = "suggest";
+    if (view === "similar" && similarGroups.length === 0) view = "suggest";
   }
 </script>
 
@@ -227,10 +303,32 @@
         <h1>{$t("cl.title")}</h1>
         <p class="sub">{$t("cl.sub")}</p>
       </div>
-      <button class="pick" onclick={chooseFolder}>{folder ? $t("cl.changeFolder") : $t("cl.pickFolder")}</button>
+      <div class="head-actions">
+        <button class="hist-btn" onclick={goHistory}>{$t("hist.title")}{#if $history.length}<span class="hist-n">{$history.length}</span>{/if}</button>
+        <button class="pick" onclick={chooseFolder}>{folder ? $t("cl.changeFolder") : $t("cl.pickFolder")}</button>
+      </div>
     </div>
 
-    {#if scanning}
+    {#if view === "history"}
+      <div class="hist-head">
+        <button class="back" onclick={backFromHistory}>{$t("cl.back")}</button>
+        {#if $history.length}<button class="hist-clear" onclick={() => { if (confirm($t("hist.clearConfirm"))) clearHistory(); }}>{$t("hist.clear")}</button>{/if}
+      </div>
+      {#if $history.length === 0}
+        <p class="msg">{$t("hist.empty")}</p>
+      {:else}
+        <div class="list">
+          {#each $history as a, i (a.ts + "-" + i)}
+            <div class="hrow">
+              <span class="hkind k-{a.kind}">{$t("hist.k_" + a.kind)}</span>
+              <span class="htext" title={a.folder}>{histText(a)}</span>
+              <span class="htime">{new Date(a.ts).toLocaleString()}</span>
+            </div>
+          {/each}
+        </div>
+        <p class="hnote">{$t("hist.note")}</p>
+      {/if}
+    {:else if scanning}
       <p class="msg">{$t("cl.scanning")}</p>
     {:else if !folder}
       <div class="empty"><p>{$t("cl.pickToStart")}</p></div>
@@ -257,6 +355,32 @@
             {/if}
           </div>
           <button class="sc-btn" onclick={goDupes} disabled={analyzing || dupeGroups.length === 0}>{$t("cl.review")}</button>
+        </div>
+
+        <div class="scard">
+          <div class="sc-ic sim"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="3" y="5" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="9" y="9" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 17l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></div>
+          <div class="sc-body">
+            <p class="sc-title">{$t("cl.simTitle")}</p>
+            {#if simState === "running"}
+              <p class="sc-meta">{$t("cl.simRunning", { done: simProg.done, total: simProg.total })}</p>
+              <div class="prog"><div class="prog-bar" style:width={`${simProg.total ? Math.round((simProg.done / simProg.total) * 100) : 0}%`}></div></div>
+            {:else if simState === "error"}
+              <p class="sc-meta">{$t("cl.trashError", { err: simErr })}</p>
+            {:else if simState === "done"}
+              <p class="sc-meta">
+                {similarGroups.length ? $t("cl.simMeta", { n: similarCount, g: similarGroups.length, size: formatBytes(similarReclaim) }) : $t("cl.noSim")}
+                {#if simInfo.failed} · {$t("cl.simFailed", { n: simInfo.failed })}{/if}
+                {#if simInfo.truncated} · {$t("cl.simTruncated")}{/if}
+              </p>
+            {:else}
+              <p class="sc-meta">{imageCount ? $t("cl.simIdle", { n: imageCount }) : $t("cl.simNoImages")}</p>
+            {/if}
+          </div>
+          {#if simState === "done" && similarGroups.length}
+            <button class="sc-btn" onclick={goSimilar}>{$t("cl.review")}</button>
+          {:else}
+            <button class="sc-btn" onclick={runSimilar} disabled={simState === "running" || imageCount === 0}>{simState === "done" ? $t("cl.simRescan") : $t("cl.simFind")}</button>
+          {/if}
         </div>
 
         <div class="scard">
@@ -337,13 +461,35 @@
             {#if previewPath === f.path}
               <div class="preview">
                 {#if IMG_RE.test(f.name)}
-                  <img class="pv-img" src={convertFileSrc(f.path)} alt={f.name} />
+                  <img class="pv-img" src={thumbSrc(f.path)} alt={f.name} />
                 {:else}
                   <p class="pv-none">{$t("cl.noPreview")}</p>
                 {/if}
                 <button class="pv-open" onclick={() => revealInFileManager(f.path)}>{$t("pv.reveal")}</button>
               </div>
             {/if}
+          {/each}
+        {:else if view === "similar"}
+          <p class="sim-note">{$t("cl.simNote")}</p>
+          {#each similarGroups as g (g.files[0].path)}
+            <div class="sim-group">
+              <div class="group-head">{$t("cl.simGroup", { n: g.files.length })}</div>
+              <div class="sim-grid">
+                {#each g.files as f, i (f.path)}
+                  <label class="sim-card" class:sel={selected[f.path]}>
+                    <img src={thumbSrc(f.path)} alt={f.name} loading="lazy" decoding="async" />
+                    <span class="sim-meta">
+                      <input type="checkbox" checked={!!selected[f.path]} onchange={() => toggle(f.path)} />
+                      <span class="sim-name" title={f.path}>{f.name}</span>
+                    </span>
+                    <span class="sim-sub">
+                      {f.width}×{f.height} · {formatBytes(f.size)}{#if i === 0}<span class="keep">{$t("cl.simBest")}</span>{/if}
+                    </span>
+                    <button class="sim-open" onclick={(e) => { e.preventDefault(); void revealInFileManager(f.path); }}>{$t("pv.reveal")}</button>
+                  </label>
+                {/each}
+              </div>
+            </div>
           {/each}
         {:else if view === "empty"}
           {#each emptyDirs as d (d)}
@@ -375,7 +521,7 @@
                   {#if previewPath === f.path}
                     <div class="preview">
                       {#if IMG_RE.test(f.name)}
-                        <img class="pv-img" src={convertFileSrc(f.path)} alt={f.name} />
+                        <img class="pv-img" src={thumbSrc(f.path)} alt={f.name} />
                       {:else}
                         <p class="pv-none">{$t("cl.noPreview")}</p>
                       {/if}
@@ -404,7 +550,7 @@
                 {#if previewPath === f.path}
                   <div class="preview">
                     {#if IMG_RE.test(f.name)}
-                      <img class="pv-img" src={convertFileSrc(f.path)} alt={f.name} />
+                      <img class="pv-img" src={thumbSrc(f.path)} alt={f.name} />
                     {:else}
                       <p class="pv-none">{$t("cl.noPreview")}</p>
                     {/if}
@@ -441,6 +587,32 @@
   .sc-ic.old { color: #7c6fb0; }
   .sc-ic.types { color: #4a90a4; }
   .sc-ic.empty { color: #8a8f98; }
+  .sc-ic.sim { color: #3b8a6e; background: color-mix(in srgb, #3b8a6e 12%, transparent); }
+  .prog { height: 4px; border-radius: 2px; background: var(--line); margin-top: 6px; overflow: hidden; }
+  .prog-bar { height: 100%; background: var(--accent); transition: width 0.2s; }
+  .head-actions { display: flex; gap: 8px; flex-shrink: 0; }
+  .hist-btn { height: 34px; padding: 0 14px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: 13px; color: var(--ink-soft); }
+  .hist-n { margin-left: 6px; font-size: 11px; font-weight: 650; padding: 1px 7px; border-radius: 10px; background: var(--accent-tint); color: var(--accent-ink); }
+  .hist-btn:hover { color: var(--accent-ink); border-color: var(--accent); }
+  .hist-head { display: flex; justify-content: space-between; align-items: center; }
+  .hist-clear { background: none; border: none; font-size: 12.5px; color: var(--ink-faint); text-decoration: underline; }
+  .hrow { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 8px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .hkind { font-size: 11px; font-weight: 650; padding: 2px 8px; border-radius: 10px; background: var(--accent-tint); color: var(--accent-ink); white-space: nowrap; }
+  .hkind.k-trash { background: color-mix(in srgb, #c0392b 12%, transparent); color: #b03a2e; }
+  .hkind.k-undo { background: var(--bg); color: var(--ink-soft); }
+  .htext { color: var(--ink); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .htime { color: var(--ink-faint); font-size: 11.5px; white-space: nowrap; }
+  .hnote { font-size: 11.5px; color: var(--ink-faint); margin-top: 10px; }
+  .sim-note { font-size: 12px; color: var(--ink-soft); margin: 0 0 12px; }
+  .sim-group { margin-bottom: 18px; }
+  .sim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .sim-card { display: flex; flex-direction: column; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; min-width: 0; }
+  .sim-card.sel { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+  .sim-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: var(--bg); }
+  .sim-meta { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .sim-name { font-size: 12px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sim-sub { font-size: 11px; color: var(--ink-faint); }
+  .sim-open { align-self: flex-start; height: 24px; padding: 0 8px; font-size: 11px; background: none; border: 1px solid var(--line); border-radius: 6px; color: var(--ink-soft); }
   .notice { margin: -8px 0 12px; font-size: 12px; color: #b06a2c; }
   .notice.soft { color: var(--ink-faint); }
   .type-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--surface); border: none; border-bottom: 1px solid var(--line); cursor: pointer; text-align: left; }

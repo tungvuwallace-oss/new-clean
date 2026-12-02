@@ -32,6 +32,8 @@
     });
     // Mode decides what runs in the background: Full starts the indexer,
     // reconcile loop and the managed Ollama runtime; Lite starts nothing.
+    // Automatic sort rules + activity history (no AI — both modes).
+    void import("./lib/stores/activity").then((m) => m.startRuleRunner());
     void initSettings().then(() => {
       const mode = get(appMode);
       if (mode === "lite") {

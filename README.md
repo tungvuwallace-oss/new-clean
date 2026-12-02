@@ -1103,3 +1103,15 @@ npm run tauri icon src-tauri/icons/source.png
 > song với bản Full. Lệnh `build_flavor` → frontend khoá chế độ Lite (onboarding/Cài đặt không cho chọn
 > Full). CI macOS/Windows build ma trận full × lite. Verify: cargo check cả 2 bản, svelte-check, build
 > release Lite thật trên Linux qua đúng lệnh trên → `.deb` 5,2 MB (binary 11,8 MB), không ONNX/model.
+
+> **B4: Dọn dẹp nâng cao (không cần AI, cả bản Lite).** (1) **Ảnh gần giống** (`similar.rs`): dHash
+> 64-bit (thu 9×8 xám), gom nhóm theo ảnh đầu nhóm (không "nối chuỗi"), ngưỡng ≤5 bit; đa luồng,
+> catch_unwind + giới hạn bộ nhớ khi giải mã; cache `phash-cache.json` theo (path,size,mtime) → quét
+> lại tức thì. Ảnh nét nhất (nhiều pixel nhất) đứng đầu; KHÔNG chọn sẵn; ẩn bản đã nằm trong nhóm
+> trùng từng byte; chặn chọn hết cả nhóm. Đo: ~66 ms/ảnh JPEG 12MP/luồng. HEIC/RAW chưa hỗ trợ. Thêm
+> dependency `image` (jpeg/png/webp/gif/bmp/tiff; đã có sẵn trong cây phụ thuộc). (2) **Tự động sắp
+> xếp** (`auto_sort_folder`, trang Chủ đề): quy tắc theo thư mục + loại/tháng, chạy lúc mở app và mỗi
+> 15 phút; bỏ file đang tải (.crdownload/.part/…) và file sửa < 10 phút; ghi chung nhật ký hoàn tác;
+> Hoàn tác thì tạm tắt quy tắc. (3) **Lịch sử thao tác** (`stores/activity.ts`, `activity.json`):
+> xoá/sắp xếp/hoàn tác/tự động, xem ở nút "Lịch sử" trang Dọn dẹp. Verify: cargo test 12/12 (cleaner +
+> similar), cargo check Full + Lite, svelte-check, chạy thử UI bằng Playwright.

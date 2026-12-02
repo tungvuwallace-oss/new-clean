@@ -760,6 +760,7 @@ export async function scanFilesDeep(path: string): Promise<ScanResult> {
           { path: `${path}/dataset.csv`, name: "dataset.csv", size: 220_000_000 },
           { path: `${path}/photos/IMG_0281.JPG`, name: "IMG_0281.JPG", size: 2_100_000 },
           { path: `${path}/photos/IMG_0281 copy.JPG`, name: "IMG_0281 copy.JPG", size: 2_100_000 },
+          { path: `${path}/photos/IMG_0281-edited.jpg`, name: "IMG_0281-edited.jpg", size: 1_300_000 },
           { path: `${path}/report.pdf`, name: "report.pdf", size: 350_000 },
           { path: `${path}/report (1).pdf`, name: "report (1).pdf", size: 350_000 },
           { path: `${path}/.DS_Store`, name: ".DS_Store", size: 6_148 },
@@ -796,6 +797,54 @@ export async function findDuplicates(files: FileMeta[]): Promise<{ groups: DupeG
     }
     throw e;
   }
+}
+
+export interface SimilarImage extends FileMeta {
+  width: number;
+  height: number;
+  /** Bits different from the group's best image (0 = the best image itself). */
+  distance: number;
+}
+
+export interface SimilarReport {
+  /** files[0] of each group = best quality (most pixels) — suggested keeper. */
+  groups: { files: SimilarImage[] }[];
+  scanned: number;
+  failed: number;
+  truncated: boolean;
+}
+
+/** Perceptual-hash search for images that look alike (no AI). Hashes are cached. */
+export async function findSimilarImages(files: FileMeta[], threshold?: number): Promise<SimilarReport> {
+  try {
+    return await invoke<SimilarReport>("find_similar_images", {
+      files: files.map((f) => ({ path: f.path, name: f.name, size: f.size, mtime: f.mtime ?? 0 })),
+      threshold,
+    });
+  } catch (e) {
+    if (import.meta.env.DEV) {
+      const imgs = files.filter((f) => /\.(jpe?g|png|webp)$/i.test(f.name) && !/ copy/.test(f.name));
+      const groups =
+        imgs.length >= 2
+          ? [{ files: imgs.slice(0, 2).map((f, i) => ({ ...f, mtime: f.mtime ?? 0, width: i ? 1600 : 4032, height: i ? 1200 : 3024, distance: i * 3 })) }]
+          : [];
+      return { groups, scanned: imgs.length, failed: 0, truncated: false };
+    }
+    throw e;
+  }
+}
+
+export async function onSimilarProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<{ done: number; total: number }>("similar-progress", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
+/** Run an automatic sort rule now (files ≥ minAgeSecs old, never partial downloads). */
+export async function autoSortFolder(folder: string, mode: "type" | "date", minAgeSecs: number): Promise<ApplySortReport> {
+  return await invoke<ApplySortReport>("auto_sort_folder", { folder, mode, minAgeSecs });
 }
 
 /** Move files to the OS Trash (recoverable). Returns how many were moved. */

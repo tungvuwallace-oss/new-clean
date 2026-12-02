@@ -36,6 +36,9 @@ zerocopy = "0.7"
 ureq = { version = "2", default-features = false, features = ["json"] }
 trash = "3"
 regex = "1"
+# Similar-image finder (perceptual hash) in the Cleaner — both flavors. Already in
+# the tree via the clipboard plugin; this only enables the common photo formats.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
 
 [features]
 # "ai" = Full flavor (semantic search, topic sort, chat). Lite = Clean + Sort only:

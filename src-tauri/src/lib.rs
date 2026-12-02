@@ -7,6 +7,7 @@ use tauri::{Emitter, Manager, State};
 
 mod chunk;
 mod cleaner;
+mod similar;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -728,6 +729,54 @@ fn scan_files_deep(path: String) -> cleaner::ScanResult {
 #[tauri::command(async)]
 fn find_duplicates(files: Vec<cleaner::FileMeta>) -> cleaner::DupeReport {
     cleaner::find_duplicates(files)
+}
+
+/// Find images that LOOK alike (resized / re-compressed / near-identical shots)
+/// using a perceptual hash — no AI. Emits `similar-progress` {done,total}.
+/// Hashes are cached in app data by (path,size,mtime) so re-scans are instant.
+#[tauri::command(async)]
+fn find_similar_images(
+    files: Vec<cleaner::FileMeta>,
+    threshold: Option<u32>,
+    app: tauri::AppHandle,
+) -> similar::SimilarReport {
+    let cache_path = app.path().app_data_dir().ok().map(|d| d.join("phash-cache.json"));
+    let mut cache: similar::HashCache = cache_path
+        .as_ref()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let emit_app = app.clone();
+    let report = similar::find_similar(
+        &files,
+        threshold.unwrap_or(similar::DEFAULT_THRESHOLD).min(16),
+        &mut cache,
+        &move |done, total| {
+            let _ = emit_app.emit("similar-progress", serde_json::json!({ "done": done, "total": total }));
+        },
+    );
+    // Keep the cache bounded: drop entries for files that no longer exist.
+    if cache.len() > 50_000 {
+        cache.retain(|p, _| Path::new(p).exists());
+    }
+    if let Some(p) = cache_path {
+        if let Some(dir) = p.parent() {
+            let _ = fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string(&cache) {
+            let _ = fs::write(p, json);
+        }
+    }
+    report
+}
+
+/// Run an automatic sort rule on `folder` (files directly inside, at least
+/// `min_age_secs` old, never downloads in progress). Moves go to the undo log.
+#[tauri::command(async)]
+fn auto_sort_folder(folder: String, mode: String, min_age_secs: i64, state: State<AppState>) -> Result<cleaner::ApplyReport, String> {
+    let rep = cleaner::auto_sort(&folder, &mode, min_age_secs.max(60), now_secs() as i64)?;
+    relink_moved(&state, rep.done.iter().map(|m| (m.from.as_str(), m.to.as_str())));
+    Ok(rep)
 }
 
 /// Move files to the OS Trash (recoverable — never a hard delete).
@@ -2984,6 +3033,8 @@ pub fn run() {
             browse_roots,
             scan_files_deep,
             find_duplicates,
+            find_similar_images,
+            auto_sort_folder,
             move_to_trash,
             spotlight_search,
             check_disk_access,

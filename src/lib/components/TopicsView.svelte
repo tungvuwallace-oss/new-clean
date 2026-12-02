@@ -12,6 +12,19 @@
   import { onMount, onDestroy } from "svelte";
   import { sortBoxes, newBoxId, patchBox, type SortBox, type SortMode } from "../stores/topicsort";
   import { appMode } from "../stores/settings";
+  import {
+    rules,
+    rulesRunning,
+    initActivity,
+    recordActivity,
+    addRule,
+    updateRule,
+    removeRule,
+    runRule,
+    RULE_MIN_AGE_SECS,
+    RULE_INTERVAL_MS,
+    type SortRule,
+  } from "../stores/activity";
 
   // Indexing progress banner — sorting is only complete once files are indexed.
   let pending = $state(0);
@@ -23,6 +36,7 @@
     indexed = p.indexed;
   }
   onMount(() => {
+    void initActivity().then(refreshRuleUndo);
     if ($appMode === "lite") return; // nothing is indexed in Lite
     void refreshProgress();
     progTimer = setInterval(refreshProgress, 5000);
@@ -80,6 +94,7 @@
       // Backend computes `<folder>/<topic>/<name>` itself and validates scope.
       const plan = box.proposal.map((it) => ({ from: it.path, topic: it.topic }));
       const rep = await applyFolderSort(box.folder, plan);
+      recordActivity({ kind: "sort", folder: box.folder, count: rep.done.length });
       const msg = rep.skipped.length
         ? tr("topics.sortDonePartial", { n: rep.done.length, k: rep.skipped.length })
         : tr("topics.sortDone", { n: rep.done.length });
@@ -95,6 +110,7 @@
     patchBox(box.id, { applying: true });
     try {
       const r = await undoFolderSort(box.folder);
+      recordActivity({ kind: "undo", folder: box.folder, count: r.restored });
       const msg = r.remaining
         ? tr("topics.undoPartial", { n: r.restored, k: r.remaining })
         : tr("topics.undoDone", { n: r.restored });
@@ -104,6 +120,64 @@
     } finally {
       patchBox(box.id, { applying: false });
     }
+  }
+
+  // ---- Automatic rules (e.g. keep Downloads sorted) ----
+  let ruleMode = $state<"type" | "date">("type");
+  let ruleMsg = $state("");
+  let ruleUndo = $state<Record<string, boolean>>({});
+  let ruleBusy = $state<number | null>(null);
+
+  async function refreshRuleUndo() {
+    const m: Record<string, boolean> = {};
+    for (const r of $rules) m[r.folder] = await hasSortUndo(r.folder);
+    ruleUndo = m;
+  }
+
+  async function addRuleFolder() {
+    ruleMsg = "";
+    const folder = await pickFolder();
+    if (!folder) return;
+    if (!addRule(folder, ruleMode)) {
+      ruleMsg = tr("rules.exists");
+      return;
+    }
+    const r = $rules.find((x) => x.folder === folder);
+    if (r) await runRuleNow(r);
+  }
+
+  async function runRuleNow(r: SortRule) {
+    ruleBusy = r.id;
+    try {
+      const n = await runRule(r);
+      const err = $rules.find((x) => x.id === r.id)?.lastError;
+      ruleMsg = err ? tr("topics.error", { err }) : tr("rules.ran", { n });
+    } finally {
+      ruleBusy = null;
+      await refreshRuleUndo();
+    }
+  }
+
+  async function undoRule(r: SortRule) {
+    ruleBusy = r.id;
+    try {
+      const u = await undoFolderSort(r.folder);
+      recordActivity({ kind: "undo", folder: r.folder, count: u.restored });
+      // Pause the rule so the next run doesn't immediately re-sort what was undone.
+      updateRule(r.id, { enabled: false });
+      ruleMsg = tr("rules.undone", { n: u.restored });
+    } catch (e) {
+      ruleMsg = tr("topics.error", { err: String(e) });
+    } finally {
+      ruleBusy = null;
+      await refreshRuleUndo();
+    }
+  }
+
+  function lastRunText(r: SortRule): string {
+    if (r.lastError) return tr("topics.error", { err: r.lastError });
+    if (!r.lastRun) return tr("rules.never");
+    return tr("rules.last", { time: new Date(r.lastRun).toLocaleString(), n: r.lastCount ?? 0 });
   }
 
   const MODES = $derived<SortMode[]>($appMode === "lite" ? ["type", "date"] : ["ai", "type", "date"]);
@@ -209,9 +283,58 @@
       {/if}
     </section>
   {/each}
+
+  <section class="rules">
+    <div class="rules-head">
+      <div>
+        <h2>{$t("rules.title")}</h2>
+        <p class="tsub">{$t("rules.desc", { min: Math.round(RULE_MIN_AGE_SECS / 60), every: Math.round(RULE_INTERVAL_MS / 60000) })}</p>
+      </div>
+      <div class="rules-add">
+        <select bind:value={ruleMode} aria-label={$t("topics.modeLabel")}>
+          <option value="type">{$t("topics.mode_type")}</option>
+          <option value="date">{$t("topics.mode_date")}</option>
+        </select>
+        <button class="mini" onclick={addRuleFolder}>{$t("rules.add")}</button>
+      </div>
+    </div>
+    {#if ruleMsg}<p class="sortmsg">{ruleMsg}</p>{/if}
+    {#if $rules.length === 0}
+      <p class="hint">{$t("rules.empty")}</p>
+    {/if}
+    {#each $rules as r (r.id)}
+      <div class="rule-row">
+        <label class="rule-toggle" title={$t("rules.enabled")}>
+          <input type="checkbox" checked={r.enabled} onchange={(e) => updateRule(r.id, { enabled: (e.target as HTMLInputElement).checked })} />
+        </label>
+        <div class="rule-info">
+          <span class="folder" title={r.folder}>📁 {r.folder}</span>
+          <span class="rule-sub">{$t("topics.mode_" + r.mode)} · {lastRunText(r)}</span>
+        </div>
+        <div class="box-actions">
+          <button class="mini" onclick={() => runRuleNow(r)} disabled={ruleBusy !== null || $rulesRunning}>
+            {ruleBusy === r.id ? $t("topics.applying") : $t("rules.runNow")}
+          </button>
+          {#if ruleUndo[r.folder]}
+            <button class="mini" onclick={() => undoRule(r)} disabled={ruleBusy !== null}>{$t("rules.undo")}</button>
+          {/if}
+          <button class="mini-x" title={$t("rules.remove")} onclick={() => removeRule(r.id)}>✕</button>
+        </div>
+      </div>
+    {/each}
+  </section>
 </div>
 
 <style>
+  .rules { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; }
+  .rules-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 10px; flex-wrap: wrap; }
+  .rules h2 { font-size: 16px; font-weight: 680; color: var(--ink); margin: 0 0 4px; }
+  .rules-add { display: flex; gap: 6px; align-items: center; }
+  .rules-add select { height: 30px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink-soft); font-size: 12px; padding: 0 8px; }
+  .rule-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin-bottom: 8px; }
+  .rule-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .rule-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .rule-sub { font-size: 11.5px; color: var(--ink-faint); }
   .idxbanner { display: flex; align-items: center; gap: 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 10px; padding: 10px 14px; margin-bottom: 18px; font-size: 12.5px; color: var(--ink-soft); }
   .idxspin { width: 14px; height: 14px; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: idxspin 0.8s linear infinite; flex-shrink: 0; }
   @keyframes idxspin { to { transform: rotate(360deg); } }
