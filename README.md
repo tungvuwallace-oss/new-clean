@@ -1120,3 +1120,19 @@ npm run tauri icon src-tauri/icons/source.png
 > → workflow cũ không chạy được job Mac nào. Đổi sang `macos-15` (Apple Silicon) + `macos-15-intel`
 > (Intel — image x86_64 cuối cùng của GitHub, hỗ trợ tới ~8/2027; sau đó cần cross-compile bản Intel
 > từ máy arm). Node build 20 → 22 (Node 20 đã hết hỗ trợ). Verify: YAML hợp lệ; chưa chạy workflow thật.
+
+> **Công cụ văn phòng — Nhóm 1 (`tools.rs`, mục "Công cụ").** Chạy offline, thuần Rust, có cả ở bản
+> Lite: (1) **Nén .zip** file/thư mục (file vốn đã nén như jpg/mp4/docx để Stored, còn lại Deflate;
+> tuỳ chọn chuyển bản gốc vào Thùng rác — CHỈ sau khi đọc lại file zip, khớp số file, tổng byte và
+> CRC) + **giải nén .zip / .tar.gz / .tgz / .7z** vào thư mục mới (chặn zip-slip, `..`, đường dẫn
+> tuyệt đối, symlink; trần 50 GB / 200k file; zip/7z có mật khẩu báo rõ). (2) **Ảnh → PDF** A4, tự
+> chọn trang dọc/ngang, JPEG nhúng nguyên byte (không giảm chất lượng), ảnh xoay EXIF được dựng
+> đứng. (3) **PDF**: gộp (chép MediaBox/Resources kế thừa trước khi đổi cha), lấy trang ("1-3, 5",
+> "8-"), tách từng trang (≤500), xoay 90/180/270. (4) **Giảm dung lượng ảnh**: thu về 1920/1280 px,
+> JPG chất lượng Cao/Vừa, tuỳ chọn đổi PNG/WebP/BMP→JPG; chỉ giữ khi nhỏ hơn; giữ ngày sửa; tuỳ chọn
+> thay bản gốc (gốc vào Thùng rác). Quy tắc chung: KHÔNG ghi đè/sửa file gốc, kết quả là file mới cạnh
+> gốc với tên không trùng, ghi ra file tạm `.<tên>.part` rồi mới đổi tên. Ghi lịch sử (loại "Công
+> cụ"). Dependency: `lopdf` (không bật chrono/rayon), `flate2`, `tar` (đã có trong cây phụ thuộc),
+> `sevenz-rust2` (chỉ giải nén). Verify: cargo test 6/6 (zip roundtrip, zip-slip, tar.gz + 7z, ảnh→PDF
+> + gộp + lấy trang + tách + xoay, phân tích dải trang, giảm ảnh), poppler `pdfinfo`/`pdftoppm` đọc
+> và vẽ đúng PDF tạo ra, cargo check Full + Lite, svelte-check, chạy thử UI bằng Playwright.

@@ -8,6 +8,7 @@ use tauri::{Emitter, Manager, State};
 mod chunk;
 mod cleaner;
 mod similar;
+mod tools;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -768,6 +769,102 @@ fn find_similar_images(
         }
     }
     report
+}
+
+// ---- Công cụ văn phòng (tools.rs) ------------------------------------------
+// Every tool writes NEW files next to its inputs and never modifies an input.
+// Progress is emitted as `tool-progress` {done,total}.
+
+fn tool_progress(app: &tauri::AppHandle) -> impl Fn(usize, usize) + Sync {
+    let app = app.clone();
+    move |done, total| {
+        let _ = app.emit("tool-progress", serde_json::json!({ "done": done, "total": total }));
+    }
+}
+
+fn to_paths(paths: &[String]) -> Vec<PathBuf> {
+    paths.iter().map(PathBuf::from).collect()
+}
+
+/// Zip files/folders. With `trash_originals`, the inputs go to the Trash ONLY
+/// after the new archive was re-read and every file checked (count + bytes + CRC).
+#[tauri::command(async)]
+fn tool_zip(paths: Vec<String>, trash_originals: bool, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    let mut res = tools::zip_paths(&to_paths(&paths), &tool_progress(&app))?;
+    if trash_originals {
+        let ok = res
+            .outputs
+            .first()
+            .map(|z| tools::verify_zip(Path::new(z), res.count, res.bytes_in))
+            .unwrap_or(false);
+        if !ok {
+            return Err("Đã tạo file nén nhưng kiểm tra lại không khớp — giữ nguyên bản gốc".into());
+        }
+        for p in &paths {
+            if let Err(e) = trash::delete(p) {
+                res.skipped.push(tools::Skipped { path: p.clone(), reason: format!("Không chuyển được vào Thùng rác: {e}") });
+            }
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command(async)]
+fn tool_extract(paths: Vec<String>, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    tools::extract_archives(&to_paths(&paths), &tool_progress(&app))
+}
+
+#[tauri::command(async)]
+fn tool_images_to_pdf(paths: Vec<String>, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    tools::images_to_pdf(&to_paths(&paths), &tool_progress(&app))
+}
+
+#[tauri::command(async)]
+fn tool_pdf_merge(paths: Vec<String>, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    tools::merge_pdfs(&to_paths(&paths), &tool_progress(&app))
+}
+
+#[tauri::command(async)]
+fn tool_pdf_extract(path: String, pages: String) -> Result<tools::ToolResult, String> {
+    tools::extract_pages(Path::new(&path), &pages)
+}
+
+#[tauri::command(async)]
+fn tool_pdf_split(path: String, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    tools::split_pages(Path::new(&path), &tool_progress(&app))
+}
+
+#[tauri::command(async)]
+fn tool_pdf_rotate(path: String, degrees: i64, pages: String) -> Result<tools::ToolResult, String> {
+    tools::rotate_pdf(Path::new(&path), degrees, &pages)
+}
+
+/// Shrink images into new "-nho" files. With `replace`, each original goes to
+/// the Trash and the smaller file takes its name (only when that succeeded).
+#[tauri::command(async)]
+fn tool_shrink_images(
+    paths: Vec<String>,
+    options: tools::ShrinkOptions,
+    replace: bool,
+    app: tauri::AppHandle,
+) -> tools::ShrinkResult {
+    let mut res = tools::shrink_images(&to_paths(&paths), options, &tool_progress(&app));
+    if replace {
+        for f in res.files.iter_mut() {
+            match trash::delete(&f.input) {
+                Ok(_) => {
+                    if let Ok(p) = tools::take_original_name(Path::new(&f.output), Path::new(&f.input)) {
+                        f.output = p.to_string_lossy().to_string();
+                    }
+                }
+                Err(e) => res.skipped.push(tools::Skipped {
+                    path: f.input.clone(),
+                    reason: format!("Đã tạo bản nhỏ nhưng không chuyển được bản gốc vào Thùng rác: {e}"),
+                }),
+            }
+        }
+    }
+    res
 }
 
 /// Run an automatic sort rule on `folder` (files directly inside, at least
@@ -3035,6 +3132,14 @@ pub fn run() {
             find_duplicates,
             find_similar_images,
             auto_sort_folder,
+            tool_zip,
+            tool_extract,
+            tool_images_to_pdf,
+            tool_pdf_merge,
+            tool_pdf_extract,
+            tool_pdf_split,
+            tool_pdf_rotate,
+            tool_shrink_images,
             move_to_trash,
             spotlight_search,
             check_disk_access,

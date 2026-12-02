@@ -57,6 +57,21 @@ export async function pickFiles(): Promise<string[]> {
   return Array.isArray(res) ? (res as string[]) : [res as string];
 }
 
+/** File picker with optional type filter. `multiple=false` → at most one path. */
+export async function pickFilesOf(filters?: { name: string; extensions: string[] }[], multiple = true): Promise<string[]> {
+  try {
+    const res = await open({ directory: false, multiple, filters });
+    if (!res) return [];
+    return Array.isArray(res) ? (res as string[]) : [res as string];
+  } catch (e) {
+    if (import.meta.env.DEV) {
+      const ext = filters?.[0]?.extensions?.[0] ?? "pdf";
+      return multiple ? [`/Users/mac/Downloads/tai-lieu-1.${ext}`, `/Users/mac/Downloads/tai-lieu-2.${ext}`] : [`/Users/mac/Downloads/tai-lieu.${ext}`];
+    }
+    throw e;
+  }
+}
+
 /** Scan a folder for supported files (metadata only, no content read). */
 export async function scanFolder(path: string): Promise<FolderScan> {
   return await invoke<FolderScan>("scan_folder", { path });
@@ -837,6 +852,70 @@ export async function findSimilarImages(files: FileMeta[], threshold?: number): 
 export async function onSimilarProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("similar-progress", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
+// ---- Công cụ văn phòng ----------------------------------------------------
+
+export interface ToolResult {
+  /** Created files/folders. */
+  outputs: string[];
+  skipped: { path: string; reason: string }[];
+  bytes_in: number;
+  bytes_out: number;
+  count: number;
+}
+
+export interface ShrinkResult {
+  files: { input: string; output: string; before: number; after: number }[];
+  skipped: { path: string; reason: string }[];
+}
+
+function devTool(outputs: string[], count = 2): ToolResult {
+  return { outputs, skipped: [], bytes_in: 8_400_000, bytes_out: 5_100_000, count };
+}
+
+async function tool<T>(cmd: string, args: Record<string, unknown>, dev: () => T): Promise<T> {
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (e) {
+    if (import.meta.env.DEV && String(e).includes("invoke")) {
+      await new Promise((r) => setTimeout(r, 600));
+      return dev();
+    }
+    throw e;
+  }
+}
+
+export const toolZip = (paths: string[], trashOriginals: boolean) =>
+  tool<ToolResult>("tool_zip", { paths, trashOriginals }, () => devTool(["/Users/mac/Downloads/Ho so.zip"], 12));
+export const toolExtract = (paths: string[]) =>
+  tool<ToolResult>("tool_extract", { paths }, () => devTool(["/Users/mac/Downloads/Ho so (2)"], 12));
+export const toolImagesToPdf = (paths: string[]) =>
+  tool<ToolResult>("tool_images_to_pdf", { paths }, () => devTool(["/Users/mac/Downloads/2 anh.pdf"]));
+export const toolPdfMerge = (paths: string[]) =>
+  tool<ToolResult>("tool_pdf_merge", { paths }, () => devTool(["/Users/mac/Downloads/tai-lieu-1 (gop).pdf"], 7));
+export const toolPdfExtract = (path: string, pages: string) =>
+  tool<ToolResult>("tool_pdf_extract", { path, pages }, () => devTool(["/Users/mac/Downloads/tai-lieu (trang 1-3).pdf"], 3));
+export const toolPdfSplit = (path: string) =>
+  tool<ToolResult>("tool_pdf_split", { path }, () => devTool(["/Users/mac/Downloads/tai-lieu (tung trang)"], 5));
+export const toolPdfRotate = (path: string, degrees: number, pages: string) =>
+  tool<ToolResult>("tool_pdf_rotate", { path, degrees, pages }, () => devTool(["/Users/mac/Downloads/tai-lieu (xoay).pdf"], 5));
+export const toolShrinkImages = (
+  paths: string[],
+  options: { max_side: number; quality: number; to_jpeg: boolean },
+  replace: boolean,
+) =>
+  tool<ShrinkResult>("tool_shrink_images", { paths, options, replace }, () => ({
+    files: paths.map((p) => ({ input: p, output: p.replace(/\.(\w+)$/, "-nho.jpg"), before: 4_200_000, after: 610_000 })),
+    skipped: [],
+  }));
+
+export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));
   } catch {
     return () => {};
   }

@@ -17,6 +17,7 @@
   import SettingsView from "./lib/components/SettingsView.svelte";
   import CleanerView from "./lib/components/CleanerView.svelte";
   import TopicsView from "./lib/components/TopicsView.svelte";
+  import ToolsView from "./lib/components/ToolsView.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
   import { showOnboarding } from "./lib/stores/onboarding";
   import { isOnboarded } from "./lib/bridge";
@@ -65,6 +66,8 @@
         <TopicsView />
       {:else if $section === "cleaner"}
         <CleanerView />
+      {:else if $section === "tools"}
+        <ToolsView />
       {:else}
         <SettingsView />
       {/if}

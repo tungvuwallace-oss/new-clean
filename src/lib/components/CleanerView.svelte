@@ -186,6 +186,7 @@
 
   function histText(a: Activity): string {
     const name = a.folder.split(/[\\/]/).filter(Boolean).pop() ?? a.folder;
+    if (a.kind === "tool") return `${a.note ?? ""} — ${name}`;
     const base = tr("hist." + a.kind, { n: a.count, size: formatBytes(a.bytes ?? 0), folder: name });
     return a.note ? `${base} (${a.note})` : base;
   }

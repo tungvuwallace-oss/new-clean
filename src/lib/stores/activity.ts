@@ -5,7 +5,7 @@ import { writable, get } from "svelte/store";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { autoSortFolder } from "../bridge";
 
-export type ActivityKind = "trash" | "sort" | "undo" | "auto";
+export type ActivityKind = "trash" | "sort" | "undo" | "auto" | "tool";
 
 export interface Activity {
   ts: number; // unix ms

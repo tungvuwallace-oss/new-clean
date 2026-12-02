@@ -39,6 +39,13 @@ regex = "1"
 # Similar-image finder (perceptual hash) in the Cleaner — both flavors. Already in
 # the tree via the clipboard plugin; this only enables the common photo formats.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+# Office tools (tools.rs), both flavors. lopdf/flate2/tar are already in the
+# tree (via pdf-extract and others); sevenz-rust2 adds .7z extraction (pure Rust,
+# no compression/AES features).
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
+flate2 = "1"
+tar = "0.4"
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }
 
 [features]
 # "ai" = Full flavor (semantic search, topic sort, chat). Lite = Clean + Sort only:
