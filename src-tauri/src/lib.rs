@@ -9,6 +9,7 @@ mod chunk;
 mod cleaner;
 mod similar;
 mod tools;
+mod office;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -865,6 +866,40 @@ fn tool_shrink_images(
         }
     }
     res
+}
+
+/// Which helper programs the Group-2 tools can use right now.
+#[tauri::command(async)]
+fn office_status() -> office::OfficeStatus {
+    office::status()
+}
+
+/// Word/Excel/PowerPoint → PDF. LibreOffice first (own profile in app data);
+/// on Windows, Microsoft Office when LibreOffice is missing.
+#[tauri::command(async)]
+fn tool_office_to_pdf(paths: Vec<String>, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    let conv = if let Some(soffice) = office::find_soffice() {
+        let profile = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("libreoffice-profile");
+        office::Converter::LibreOffice { soffice, profile }
+    } else {
+        let apps = office::find_ms_office();
+        if apps.is_empty() {
+            return Err("Máy chưa có LibreOffice (miễn phí) hay Microsoft Office để chuyển file".into());
+        }
+        office::Converter::MsOffice { apps }
+    };
+    Ok(office::convert_to_pdf(&conv, &to_paths(&paths), &tool_progress(&app)))
+}
+
+/// Compress PDFs: Ghostscript when installed, otherwise a basic lossless pass.
+#[tauri::command(async)]
+fn tool_pdf_compress(paths: Vec<String>, level: String, app: tauri::AppHandle) -> office::CompressResult {
+    let gs = office::find_gs();
+    office::compress_pdfs(gs.as_deref(), &to_paths(&paths), &level, &tool_progress(&app))
 }
 
 /// Run an automatic sort rule on `folder` (files directly inside, at least
@@ -3140,6 +3175,9 @@ pub fn run() {
             tool_pdf_split,
             tool_pdf_rotate,
             tool_shrink_images,
+            office_status,
+            tool_office_to_pdf,
+            tool_pdf_compress,
             move_to_trash,
             spotlight_search,
             check_disk_access,

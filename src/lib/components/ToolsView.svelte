@@ -14,32 +14,44 @@
     toolPdfSplit,
     toolPdfRotate,
     toolShrinkImages,
+    toolOfficeToPdf,
+    toolPdfCompress,
+    officeStatus,
     onToolProgress,
+    type OfficeStatus,
     type ToolResult,
     type ShrinkResult,
   } from "../bridge";
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { recordActivity } from "../stores/activity";
+  import { openUrl } from "@tauri-apps/plugin-opener";
 
-  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink";
-  type Mode = "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink";
+  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall";
+  type Mode = "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall";
 
   const IMG = [{ name: "Ảnh", extensions: ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"] }];
   const PDF = [{ name: "PDF", extensions: ["pdf"] }];
   const ARCHIVE = [{ name: "File nén", extensions: ["zip", "gz", "tgz", "7z"] }];
+  const OFFICE = [{ name: "Word, Excel, PowerPoint", extensions: ["doc", "docx", "odt", "rtf", "txt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"] }];
+  const LO_URL = "https://www.libreoffice.org/download/download-libreoffice/";
+  const GS_URL = "https://ghostscript.com/releases/gsdnld.html";
 
   const CARDS: { id: ToolId; mode: Mode; color: string; tint: string }[] = [
     { id: "archive", mode: "zip", color: "#2F6F4F", tint: "#E3EFE7" },
     { id: "img2pdf", mode: "img2pdf", color: "#2B5FAD", tint: "#E6ECF6" },
     { id: "pdf", mode: "merge", color: "#B03A2E", tint: "#F8E5E2" },
     { id: "shrink", mode: "shrink", color: "#9A5A1C", tint: "#F3E9DF" },
+    { id: "office", mode: "office", color: "#1F5FA8", tint: "#E4EDF8" },
+    { id: "pdfsmall", mode: "pdfsmall", color: "#6D3FB3", tint: "#EEE7F8" },
   ];
   const MODES: Record<ToolId, Mode[]> = {
     archive: ["zip", "unzip"],
     img2pdf: ["img2pdf"],
     pdf: ["merge", "extract", "split", "rotate"],
     shrink: ["shrink"],
+    office: ["office"],
+    pdfsmall: ["pdfsmall"],
   };
 
   let tool = $state<ToolId | null>(null);
@@ -59,12 +71,31 @@
   let quality = $state(82);
   let toJpeg = $state(true);
   let replace = $state(false);
+  let pdfLevel = $state<"strong" | "medium" | "light">("medium");
+
+  // Helper programs for Word→PDF (LibreOffice / MS Office) and strong PDF compression (Ghostscript).
+  let helpers = $state<OfficeStatus | null>(null);
+  let checking = $state(false);
+  async function checkHelpers() {
+    checking = true;
+    try {
+      helpers = await officeStatus();
+    } catch {
+      helpers = { soffice: null, ms_office: [], gs: null };
+    } finally {
+      checking = false;
+    }
+  }
+  const canConvert = $derived(!!helpers && (!!helpers.soffice || helpers.ms_office.length > 0));
 
   const single = $derived(mode === "extract" || mode === "split" || mode === "rotate");
   const ordered = $derived(mode === "merge" || mode === "img2pdf");
-  const filters = $derived(mode === "unzip" ? ARCHIVE : mode === "img2pdf" || mode === "shrink" ? IMG : mode === "zip" ? undefined : PDF);
+  const filters = $derived(
+    mode === "unzip" ? ARCHIVE : mode === "img2pdf" || mode === "shrink" ? IMG : mode === "office" ? OFFICE : mode === "zip" ? undefined : PDF,
+  );
   const canRun = $derived(
     !running &&
+      (mode !== "office" || canConvert) &&
       files.length > 0 &&
       (mode !== "merge" || files.length >= 2) &&
       (mode !== "extract" || pages.trim().length > 0),
@@ -82,6 +113,7 @@
   function openTool(id: ToolId, m: Mode) {
     tool = id;
     setMode(m);
+    if (id === "office" || id === "pdfsmall") void checkHelpers();
   }
   function setMode(m: Mode) {
     mode = m;
@@ -144,6 +176,8 @@
           : mode === "merge" ? await toolPdfMerge(files)
           : mode === "extract" ? await toolPdfExtract(files[0], pages)
           : mode === "split" ? await toolPdfSplit(files[0])
+          : mode === "office" ? await toolOfficeToPdf(files)
+          : mode === "pdfsmall" ? await toolPdfCompress(files, pdfLevel)
           : await toolPdfRotate(files[0], degrees, pages);
         result = r;
         if (r.outputs.length) record(r.outputs[0], r.count, `${$t("tools.m_" + mode)} → ${baseName(r.outputs[0])}`);
@@ -199,6 +233,10 @@
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="11" height="9" rx="1.5"></rect><path d="m3 12 3-3 3 3"></path><path d="M14 9h2l4 4v7H10v-4"></path><path d="M16 9v4h4"></path></svg>
               {:else if c.id === "pdf"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path><path d="M9 13h6M9 17h4"></path></svg>
+              {:else if c.id === "office"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7v16H4z"></path><path d="M6.5 8l1 5 1-5"></path><path d="M14 12h6M17 9l3 3-3 3"></path></svg>
+              {:else if c.id === "pdfsmall"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path><path d="M12 10v7M9.5 14.5 12 17l2.5-2.5"></path></svg>
               {:else}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 9h6v6H9z"></path><path d="M3 9h3M18 9h3M3 15h3M18 15h3"></path></svg>
               {/if}
@@ -222,6 +260,37 @@
             </button>
           {/each}
         </div>
+      {/if}
+
+      {#if tool === "office" || tool === "pdfsmall"}
+        {#if !helpers || checking}
+          <p class="hint">{$t("tools.checking")}</p>
+        {:else if tool === "office"}
+          {#if helpers.soffice}
+            <div class="box ok slim">{$t("tools.usingLO")}</div>
+          {:else if helpers.ms_office.length}
+            <div class="box ok slim">{$t("tools.usingMS")}</div>
+          {:else}
+            <div class="box warnbox">
+              <p><strong>{$t("tools.needLO")}</strong></p>
+              <p>{$t("tools.needLODesc")}</p>
+              <div class="pick-row">
+                <button class="pick" onclick={() => openUrl(LO_URL)}>{$t("tools.getLO")}</button>
+                <button class="pick ghost" onclick={checkHelpers}>{$t("tools.recheck")}</button>
+              </div>
+            </div>
+          {/if}
+        {:else if helpers.gs}
+          <div class="box ok slim">{$t("tools.usingGS")}</div>
+        {:else}
+          <div class="box warnbox">
+            <p>{$t("tools.basicCompress")}</p>
+            <div class="pick-row">
+              <button class="pick ghost" onclick={() => openUrl(GS_URL)}>{$t("tools.getGS")}</button>
+              <button class="pick ghost" onclick={checkHelpers}>{$t("tools.recheck")}</button>
+            </div>
+          </div>
+        {/if}
       {/if}
 
       <section class="step">
@@ -291,6 +360,15 @@
           </div>
           <label class="check"><input type="checkbox" bind:checked={toJpeg} disabled={running} /> {$t("tools.toJpeg")}</label>
           <label class="check"><input type="checkbox" bind:checked={replace} disabled={running} /> {$t("tools.replace")}</label>
+        {:else if mode === "pdfsmall" && helpers?.gs}
+          <div class="choices" role="radiogroup" aria-label={$t("tools.pdfLevel")}>
+            {#each ["strong", "medium", "light"] as l (l)}
+              <label class="choice" class:on={pdfLevel === l}>
+                <input type="radio" name="lvl" value={l} bind:group={pdfLevel} disabled={running} />
+                {$t("tools.lvl_" + l)}
+              </label>
+            {/each}
+          </div>
         {:else}
           <p class="hint">{$t("tools.noOptions")}</p>
         {/if}
@@ -391,6 +469,7 @@
   .bar { height: 100%; background: var(--accent); transition: width 0.2s; }
   .box { border-radius: 16px; padding: 18px 20px; margin-bottom: 14px; font-size: 15.5px; line-height: 1.5; }
   .box p { margin: 0 0 6px; }
+  .box.slim { padding: 12px 16px; font-size: 15px; }
   .box.ok { background: color-mix(in srgb, #2F6F4F 10%, var(--panel)); border: 1.5px solid color-mix(in srgb, #2F6F4F 40%, transparent); color: var(--ink); }
   .ok-title { font-size: 20px; font-weight: 700; }
   .box.fail { background: color-mix(in srgb, #c0392b 10%, var(--panel)); border: 1.5px solid color-mix(in srgb, #c0392b 35%, transparent); color: #a5281b; }

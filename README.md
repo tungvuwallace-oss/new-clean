@@ -1136,3 +1136,18 @@ npm run tauri icon src-tauri/icons/source.png
 > `sevenz-rust2` (chỉ giải nén). Verify: cargo test 6/6 (zip roundtrip, zip-slip, tar.gz + 7z, ảnh→PDF
 > + gộp + lấy trang + tách + xoay, phân tích dải trang, giảm ảnh), poppler `pdfinfo`/`pdftoppm` đọc
 > và vẽ đúng PDF tạo ra, cargo check Full + Lite, svelte-check, chạy thử UI bằng Playwright.
+
+> **Công cụ văn phòng — Nhóm 2 (`office.rs`).** (1) **Văn bản → PDF** (.doc/.docx/.odt/.rtf/.txt,
+> .xls/.xlsx/.ods/.csv, .ppt/.pptx/.odp): dùng **LibreOffice** nếu có (tìm ở /Applications,
+> %ProgramFiles%, PATH + /opt/homebrew/bin), chạy headless với **hồ sơ riêng** trong app data (không
+> đụng/không bị chặn bởi LibreOffice người dùng đang mở); trên Windows nếu không có LibreOffice thì
+> dùng **Microsoft Office qua COM** (PowerShell, đường dẫn truyền qua biến môi trường, không chèn vào
+> script) — nhánh này CHƯA test được (sandbox Linux). Kiểm tra chữ ký file trước khi chuyển (docx/xlsx/
+> pptx/odt phải là ZIP, doc/xls/ppt là OLE…) vì LibreOffice "chuyển thành công" cả file hỏng thành PDF
+> rác. (2) **Giảm dung lượng PDF**: **Ghostscript** nếu có (3 mức /screen, /ebook, /printer), không
+> có thì nén cơ bản không mất chất lượng (lopdf). Chỉ giữ bản nhỏ hơn. Mọi tiến trình ngoài có giới
+> hạn 180 s/file (quá hạn thì kill), không hiện cửa sổ console trên Windows. UI: 2 thẻ mới, tự kiểm tra
+> phần mềm, chưa có thì nút mở trang tải + "Kiểm tra lại". Verify: cargo test 6/6 với LibreOffice 24.2
+> + Ghostscript 10.02 thật (docx + csv → PDF, file hỏng bị bỏ qua, nén 3 mức nhỏ dần, PDF hỏng bị bỏ
+> qua, timeout kill), pdftotext xác nhận chữ tiếng Việt có dấu giữ nguyên, cargo check Full + Lite,
+> svelte-check, Playwright.

@@ -74,23 +74,23 @@ pub fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     }
 }
 
-fn stem_of(p: &Path) -> String {
+pub(crate) fn stem_of(p: &Path) -> String {
     p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "file".into())
 }
 
-fn parent_of(p: &Path) -> PathBuf {
+pub(crate) fn parent_of(p: &Path) -> PathBuf {
     p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Temp sibling for an atomic write: ".name.part".
-fn temp_for(final_path: &Path) -> PathBuf {
+pub(crate) fn temp_for(final_path: &Path) -> PathBuf {
     let name = final_path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     parent_of(final_path).join(format!(".{name}.part"))
 }
 
 /// Move a finished temp file into place, picking a new unique name if the
 /// target appeared meanwhile (never overwrites).
-fn commit(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
+pub(crate) fn commit(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
     let target = if wanted.exists() {
         let ext = wanted.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
         unique_path(&parent_of(wanted), &stem_of(wanted), &ext)
@@ -101,7 +101,7 @@ fn commit(tmp: &Path, wanted: &Path) -> io::Result<PathBuf> {
     Ok(target)
 }
 
-fn file_len(p: &Path) -> u64 {
+pub(crate) fn file_len(p: &Path) -> u64 {
     fs::metadata(p).map(|m| m.len()).unwrap_or(0)
 }
 
@@ -135,7 +135,7 @@ const STORE_EXTS: &[&str] = &[
     "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "jar", "apk",
 ];
 
-fn ext_lower(p: &Path) -> String {
+pub(crate) fn ext_lower(p: &Path) -> String {
     p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 

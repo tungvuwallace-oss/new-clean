@@ -913,6 +913,25 @@ export const toolShrinkImages = (
     skipped: [],
   }));
 
+export interface OfficeStatus {
+  /** LibreOffice binary path, if installed. */
+  soffice: string | null;
+  /** Microsoft Office apps usable on Windows: "word" | "excel" | "powerpoint". */
+  ms_office: string[];
+  /** Ghostscript binary path, if installed. */
+  gs: string | null;
+}
+
+export const officeStatus = () =>
+  tool<OfficeStatus>("office_status", {}, () => ({ soffice: "/Applications/LibreOffice.app/Contents/MacOS/soffice", ms_office: [], gs: null }));
+export const toolOfficeToPdf = (paths: string[]) =>
+  tool<ToolResult>("tool_office_to_pdf", { paths }, () => devTool(paths.map((p) => p.replace(/\.\w+$/, ".pdf")), paths.length));
+export const toolPdfCompress = (paths: string[], level: "strong" | "medium" | "light") =>
+  tool<ToolResult & { method: string }>("tool_pdf_compress", { paths, level }, () => ({
+    ...devTool(paths.map((p) => p.replace(/\.pdf$/i, " (nho).pdf")), paths.length),
+    method: "basic",
+  }));
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));
