@@ -1,4 +1,6 @@
-# Personal Data Layer — Hướng dẫn cài đặt & sử dụng (Windows)
+# BIZZTALK — Hướng dẫn cài đặt & sử dụng (Windows)
+
+> **Đổi tên (12/2026):** app nay tên **BIZZTALK** (trước đây: Personal Data Layer). Dữ liệu và cài đặt cũ được giữ nguyên. Bản cũ cài trước đó vẫn nằm trong máy dưới tên cũ — có thể gỡ bản cũ sau khi đã mở BIZZTALK.
 
 Ứng dụng giúp bạn **tìm kiếm và sắp xếp tài liệu ngay trên máy** — riêng tư, chạy hoàn toàn offline, dữ liệu không rời khỏi máy bạn.
 
@@ -8,7 +10,7 @@
 
 ## Bước 1. Chạy file cài đặt
 
-1. Bấm đúp vào file **`Personal Data Layer_x.x.x_x64-setup.exe`** vừa nhận.
+1. Bấm đúp vào file **`BIZZTALK_x.x.x_x64-setup.exe`** vừa nhận.
 2. Nếu Windows hiện cảnh báo **"Windows protected your PC"** (SmartScreen) — vì đây là bản thử nghiệm chưa mua chứng chỉ ký:
    - Bấm **More info** (Thêm thông tin).
    - Bấm **Run anyway** (Vẫn chạy).
@@ -19,7 +21,7 @@
 
 ## Bước 2. Mở app
 
-Mở **Personal Data Layer** từ Start Menu. Lần đầu mở sẽ có màn hình thiết lập nhanh.
+Mở **BIZZTALK** từ Start Menu. Lần đầu mở sẽ có màn hình thiết lập nhanh.
 
 ---
 

@@ -447,9 +447,9 @@
   .ex-status { margin: 0; font-size: 12.5px; color: var(--ink-faint); }
   .ex-error {
     font-size: 12.5px;
-    color: var(--warn);
-    background: #fbf1ec;
-    border: 1px solid #f0dccf;
+    color: #f7b08a;
+    background: rgba(232, 116, 59, 0.12);
+    border: 1px solid rgba(232, 116, 59, 0.35);
     border-radius: var(--radius-sm);
     padding: 10px 12px;
     line-height: 1.5;

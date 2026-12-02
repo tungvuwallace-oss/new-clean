@@ -1,0 +1,189 @@
+<script lang="ts">
+  // BIZZTALK start screen (design "BIZZTALK · Trang chủ (gọn)"): greeting on a
+  // night-mountain scene, one command box, six tool tiles, disk bar + "Dọn nhanh".
+  import { onMount } from "svelte";
+  import { getProfile, diskUsage, downloadsFolder } from "../bridge";
+  import { t, tr } from "../i18n";
+  import { section, route, openTool, openCleaner } from "../stores/ui";
+  import { appMode } from "../stores/settings";
+  import { homeInput } from "../stores/homechat";
+  import { parseIntent } from "../intent";
+  import { formatBytes } from "../format";
+
+  let name = $state("");
+  let disk = $state<{ total: number; free: number } | null>(null);
+  let ask = $state("");
+  let hint = $state("");
+
+  onMount(async () => {
+    try {
+      name = (await getProfile()).display_name?.trim() ?? "";
+    } catch {
+      name = "";
+    }
+    try {
+      disk = await diskUsage();
+    } catch {
+      disk = null;
+    }
+  });
+
+  const usedPct = $derived(disk && disk.total > 0 ? Math.round(((disk.total - disk.free) / disk.total) * 100) : 0);
+  const segColor = $derived(usedPct >= 85 ? "#ED4245" : usedPct >= 70 ? "#F5B83D" : "#3BA55C");
+  const lit = $derived(Math.round(usedPct / 5));
+
+  async function quickClean() {
+    openCleaner(await downloadsFolder());
+  }
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    const q = ask.trim();
+    if (!q) return;
+    const it = parseIntent(q);
+    hint = "";
+    if (it.kind === "tool") openTool(it.tool, it.mode);
+    else if (it.kind === "section") section.set(it.section);
+    else if (it.kind === "clean") await quickClean();
+    else if ($appMode === "full") {
+      // Free-form question → the AI chat, prefilled.
+      homeInput.set(q);
+      route.set("home");
+      section.set("notebooks");
+    } else {
+      hint = $t("bz.notUnderstood");
+      return;
+    }
+    ask = "";
+  }
+
+  function study() {
+    if ($appMode === "full") {
+      route.set("home");
+      section.set("notebooks");
+    } else {
+      hint = $t("bz.needFull");
+    }
+  }
+</script>
+
+<div class="home">
+  <svg class="scene" aria-hidden="true" viewBox="0 0 1024 330" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="bzs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0B1330" /><stop offset="0.65" stop-color="#22305F" /><stop offset="1" stop-color="#0D1424" /></linearGradient>
+      <radialGradient id="bzm" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#FFF6D8" /><stop offset="0.55" stop-color="#F7E6B5" /><stop offset="1" stop-color="#F7E6B5" stop-opacity="0" /></radialGradient>
+    </defs>
+    <rect width="1024" height="330" fill="url(#bzs)" />
+    <circle cx="820" cy="150" r="120" fill="url(#bzm)" opacity="0.28" />
+    <circle cx="820" cy="150" r="58" fill="#F9EDC7" />
+    <g fill="#E9EEFB" opacity="0.7"><circle cx="120" cy="40" r="1.4" /><circle cx="300" cy="70" r="1.1" /><circle cx="470" cy="34" r="1.3" /><circle cx="610" cy="60" r="1" /><circle cx="930" cy="48" r="1.2" /></g>
+    <path d="M690 92q8-6 16 0q8-6 16 0" stroke="#0E1730" stroke-width="2" fill="none" />
+    <path d="M0 250 L120 170 L210 220 L330 140 L450 215 L560 165 L690 230 L800 175 L910 220 L1024 180 L1024 330 L0 330 Z" fill="#2A3A6E" opacity="0.85" />
+    <path d="M0 280 L90 230 L190 265 L300 215 L420 270 L540 230 L650 275 L770 235 L880 272 L1024 240 L1024 330 L0 330 Z" fill="#17213F" />
+    <path d="M0 330 L0 300 L40 288 L60 300 L80 284 L100 302 L160 296 L200 306 L260 292 L320 308 L1024 300 L1024 330 Z" fill="#0D1424" />
+  </svg>
+
+  <div class="inner">
+    <div class="top">
+      <span class="local"><span class="dot"></span>{$t("status.local")}</span>
+    </div>
+
+    <div class="greet">
+      <h1>{name ? tr("bz.helloName", { name }) : $t("bz.hello")}</h1>
+      <p>{$t("bz.sub")}</p>
+    </div>
+
+    <form class="ask" onsubmit={submit}>
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#9CC2FF"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
+      <label for="bzask" class="sr">{$t("bz.askLabel")}</label>
+      <input id="bzask" bind:value={ask} placeholder={$t("bz.askPh")} autocomplete="off" />
+      <button type="submit" class="send" aria-label={$t("bz.send")} disabled={!ask.trim()}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14" /><path d="m21 3-7 18-4-7-7-4z" /></svg>
+      </button>
+    </form>
+    {#if hint}<p class="hint" role="status">{hint}</p>{/if}
+
+    <div class="tiles">
+      <button class="tile" onclick={() => section.set("topics")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="#2F80ED" /><path d="M3 9.5h18v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="#5CA2F7" /></svg>
+        <span class="tt">{$t("bz.t_files")}</span><span class="ts">{$t("bz.t_filesSub")}</span>
+      </button>
+      <button class="tile" onclick={() => openTool("office", "office")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="#22B573" /><path d="M7.6 10.5a4.6 4.6 0 0 1 8.2-2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" /><path d="M16.4 13.5a4.6 4.6 0 0 1-8.2 2" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" /><path d="M16.3 5.8v3h-3M7.7 18.2v-3h3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" /></svg>
+        <span class="tt">{$t("bz.t_convert")}</span><span class="ts">{$t("bz.t_convertSub")}</span>
+      </button>
+      <button class="tile" onclick={() => openTool("archive", "zip")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2.5" fill="#8B5CF6" /><path d="M12 2.5v2M12 6.5v2M12 10.5v2" stroke="#fff" stroke-width="1.6" /><rect x="10.3" y="14" width="3.4" height="3.8" rx="0.8" fill="#fff" /></svg>
+        <span class="tt">{$t("bz.t_zip")}</span><span class="ts">{$t("bz.t_zipSub")}</span>
+      </button>
+      <button class="tile" onclick={() => openTool("pdf", "merge")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><path d="M6 2.5h8.2L19 7.3V20.5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-17a1 1 0 0 1 1-1z" fill="#E5484D" /><path d="M14.2 2.5v4.8H19" fill="#F7A3A5" /><text x="12" y="16.8" font-size="5.2" font-weight="800" fill="#fff" text-anchor="middle" font-family="Arial, sans-serif">PDF</text></svg>
+        <span class="tt">{$t("bz.t_pdf")}</span><span class="ts">{$t("bz.t_pdfSub")}</span>
+      </button>
+      <button class="tile" class:locked={$appMode !== "full"} onclick={study}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><path d="M12 4 1.5 9.2 12 14.4l10.5-5.2z" fill="#F5B83D" /><path d="M6 11.8v4.4c0 1.6 2.7 3.1 6 3.1s6-1.5 6-3.1v-4.4L12 14.8z" fill="#E59A1C" /><path d="M21 9.6v5.2" stroke="#F5B83D" stroke-width="1.5" stroke-linecap="round" /></svg>
+        <span class="tt">{$t("bz.t_study")}</span>
+        <span class="ts">{$appMode === "full" ? $t("bz.t_studySub") : $t("bz.t_studyLite")}</span>
+      </button>
+      <button class="tile" onclick={() => section.set("tools")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" stroke="#1FA971" stroke-width="2" fill="none" /><rect x="2.5" y="7" width="19" height="13" rx="2.5" fill="#22B573" /><rect x="2.5" y="11.2" width="19" height="1.8" fill="#1A9663" /><rect x="10.4" y="10.4" width="3.2" height="3.4" rx="0.7" fill="#fff" /></svg>
+        <span class="tt">{$t("bz.t_office")}</span><span class="ts">{$t("bz.t_officeSub")}</span>
+      </button>
+    </div>
+
+    <div class="disk">
+      <div class="dlabel">
+        <span>{$t("bz.disk")}</span>
+        <strong>{disk ? `${usedPct}%` : "—"}</strong>
+      </div>
+      <div class="segs" role="img" aria-label={tr("bz.diskAria", { n: usedPct })}>
+        {#each Array.from({ length: 20 }, (_, i) => i) as i (i)}
+          <span class="seg" style:background={i < lit ? segColor : "#232B45"} style:box-shadow={i < lit ? `0 0 6px ${segColor}` : "none"}></span>
+        {/each}
+      </div>
+      <span class="dsize">{disk ? `${formatBytes(disk.total - disk.free)} / ${formatBytes(disk.total)}` : ""}</span>
+      <button class="quick" onclick={quickClean}>
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="#FFD983"><path d="M13 2 4 14h7l-1 8 9-12h-7z" /></svg>
+        {$t("bz.quickClean")}
+      </button>
+    </div>
+  </div>
+</div>
+
+<style>
+  .home { position: relative; height: 100%; overflow: auto; background: var(--bg); }
+  .scene { position: absolute; left: 0; top: 0; width: 100%; height: 330px; }
+  .inner { position: relative; max-width: 1000px; margin: 0 auto; min-height: 100%; box-sizing: border-box; padding: 24px 44px 30px; display: flex; flex-direction: column; gap: 22px; }
+  .top { display: flex; justify-content: flex-end; }
+  .local { display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(13, 20, 36, 0.55); border: 1px solid #2c3a62; font-size: 14px; font-weight: 600; color: var(--ink); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #34d17a; box-shadow: 0 0 8px #34d17a; }
+  .greet { display: flex; flex-direction: column; gap: 8px; margin-top: -6px; }
+  h1 { margin: 0; font-family: var(--font-display); font-size: 46px; font-weight: 700; letter-spacing: 0.01em; color: #fff; }
+  .greet p { margin: 0; font-size: 20px; font-weight: 600; color: #b9ccff; }
+  .ask { display: flex; align-items: center; gap: 14px; height: 64px; padding: 0 10px 0 22px; border-radius: 20px; background: rgba(28, 38, 66, 0.88); border: 1px solid #3a4a7a; margin-top: 14px; }
+  .ask input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font-size: 18px; color: var(--ink); user-select: text; }
+  .ask input::placeholder { color: #9aa7c7; }
+  .send { width: 48px; height: 48px; border-radius: 14px; border: none; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 14px var(--accent-glow); }
+  .send:disabled { opacity: 0.5; box-shadow: none; cursor: default; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .hint { margin: -8px 4px 0; font-size: 15px; color: #ffd983; }
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .tile { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 20px 12px; border-radius: 18px; border: 1px solid #26335a; background: #161f36; color: var(--ink); transition: border-color 0.15s, box-shadow 0.15s; }
+  .tile:hover { border-color: var(--accent); box-shadow: 0 0 14px var(--accent-glow); }
+  .tile.locked { opacity: 0.7; }
+  .tt { font-size: 17.5px; font-weight: 700; }
+  .ts { font-size: 14.5px; color: #a9b5d3; }
+  .disk { margin-top: auto; display: flex; align-items: center; gap: 20px; padding: 16px 20px; border-radius: 20px; background: #131b30; border: 1px solid #26335a; }
+  .dlabel { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
+  .dlabel span { font-size: 15px; color: #a9b5d3; }
+  .dlabel strong { font-family: var(--font-display); font-size: 30px; font-weight: 700; color: #fff; }
+  .segs { flex: 1; display: grid; grid-template-columns: repeat(20, minmax(0, 1fr)); gap: 3px; }
+  .seg { height: 14px; border-radius: 3px; }
+  .dsize { font-size: 15px; color: #a9b5d3; white-space: nowrap; }
+  .quick { height: 54px; padding: 0 22px; border-radius: 16px; border: none; background: var(--accent); font-size: 17px; font-weight: 700; color: #fff; display: flex; align-items: center; gap: 10px; box-shadow: 0 0 16px var(--accent-glow); white-space: nowrap; }
+  @media (max-width: 980px) {
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .disk { flex-wrap: wrap; }
+    .segs { flex-basis: 100%; order: 3; }
+  }
+</style>

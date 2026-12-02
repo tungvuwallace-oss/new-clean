@@ -98,7 +98,7 @@ export async function applyAppMode(mode: AppMode): Promise<void> {
     watch.stopWorker();
     watch.stopReconcile();
     const ui = await import("./ui");
-    if (get(ui.section) === "notebooks") ui.section.set("cleaner");
+    if (get(ui.section) === "notebooks") ui.section.set("home");
   } else {
     watch.startWorker(); // process any already-discovered files right away
     void watch.runScan(); // scan for new files in parallel

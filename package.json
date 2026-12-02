@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Personal Data Layer — offline, local-first personal data management. Phase 1 / T0: App Shell.",
+  "description": "BIZZTALK — offline, local-first personal data management. Phase 1 / T0: App Shell.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -13,11 +13,13 @@
     "tauri:build:lite": "tauri build --config src-tauri/tauri.lite.conf.json -- --no-default-features"
   },
   "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.3.0",
+    "@fontsource/chakra-petch": "^5.3.0",
     "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-clipboard-manager": "^2",
     "@tauri-apps/plugin-dialog": "^2",
-    "@tauri-apps/plugin-store": "^2",
     "@tauri-apps/plugin-opener": "^2",
-    "@tauri-apps/plugin-clipboard-manager": "^2"
+    "@tauri-apps/plugin-store": "^2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5",

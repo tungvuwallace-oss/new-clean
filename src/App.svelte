@@ -18,6 +18,7 @@
   import CleanerView from "./lib/components/CleanerView.svelte";
   import TopicsView from "./lib/components/TopicsView.svelte";
   import ToolsView from "./lib/components/ToolsView.svelte";
+  import HomeView from "./lib/components/HomeView.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
   import { showOnboarding } from "./lib/stores/onboarding";
   import { isOnboarded } from "./lib/bridge";
@@ -38,7 +39,7 @@
     void initSettings().then(() => {
       const mode = get(appMode);
       if (mode === "lite") {
-        section.set("cleaner");
+        section.set("home");
         return;
       }
       void applyAppMode(mode);
@@ -47,11 +48,13 @@
 </script>
 
 <div class="shell">
-  <Toolbar />
+  {#if $section === "notebooks"}<Toolbar />{/if}
   <div class="body">
     <NavRail />
     <main class="content">
-      {#if $section === "notebooks"}
+      {#if $section === "home"}
+        <HomeView />
+      {:else if $section === "notebooks"}
         {#if $route === "home"}
           <Home />
         {:else}
@@ -81,12 +84,13 @@
 
 <style>
   .shell {
-    display: grid;
-    grid-template-rows: auto 1fr;
+    display: flex;
+    flex-direction: column;
     height: 100vh;
     background: var(--bg);
   }
   .body {
+    flex: 1;
     display: flex;
     min-height: 0;
   }

@@ -30,6 +30,6 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Asoka-Windows-Installer-${{ matrix.flavor }}
+          name: BIZZTALK-Windows-Installer-${{ matrix.flavor }}
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

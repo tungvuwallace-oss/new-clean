@@ -868,6 +868,45 @@ fn tool_shrink_images(
     res
 }
 
+#[derive(Serialize)]
+struct DiskUsage {
+    total: u64,
+    free: u64,
+}
+
+/// Total / free bytes of the disk that holds the user's home folder.
+#[tauri::command(async)]
+fn disk_usage(app: tauri::AppHandle) -> Result<DiskUsage, String> {
+    let home = app.path().home_dir().map_err(|e| e.to_string())?;
+    disk_usage_of(&home)
+}
+
+#[cfg(unix)]
+fn disk_usage_of(path: &Path) -> Result<DiskUsage, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let unit = st.f_frsize as u64;
+    Ok(DiskUsage { total: st.f_blocks as u64 * unit, free: st.f_bavail as u64 * unit })
+}
+
+#[cfg(windows)]
+fn disk_usage_of(path: &Path) -> Result<DiskUsage, String> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let (mut avail, mut total, mut _free_all) = (0u64, 0u64, 0u64);
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut _free_all)
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok(DiskUsage { total, free: avail })
+}
+
 /// Which helper programs the Group-2 tools can use right now.
 #[tauri::command(async)]
 fn office_status() -> office::OfficeStatus {
@@ -3176,6 +3215,7 @@ pub fn run() {
             tool_pdf_rotate,
             tool_shrink_images,
             office_status,
+            disk_usage,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

@@ -12,6 +12,7 @@
     type SimilarImage,
   } from "../bridge";
   import { history, initActivity, recordActivity, clearHistory, type Activity } from "../stores/activity";
+  import { cleanRequest } from "../stores/ui";
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -97,8 +98,17 @@
   const selectedSize = $derived(selectedPaths.reduce((s, p) => s + (sizeByPath.get(p) ?? 0), 0));
   const folderName = $derived(folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : "");
 
-  async function chooseFolder() {
-    const path = await pickFolder();
+  // "Dọn nhanh" on the home screen asks us to scan a folder (Downloads) directly.
+  $effect(() => {
+    const req = $cleanRequest;
+    if (req) {
+      cleanRequest.set(null);
+      void chooseFolder(req);
+    }
+  });
+
+  async function chooseFolder(given?: string) {
+    const path = given ?? (await pickFolder());
     if (!path) return;
     folder = path;
     scanning = true;
@@ -306,7 +316,7 @@
       </div>
       <div class="head-actions">
         <button class="hist-btn" onclick={goHistory}>{$t("hist.title")}{#if $history.length}<span class="hist-n">{$history.length}</span>{/if}</button>
-        <button class="pick" onclick={chooseFolder}>{folder ? $t("cl.changeFolder") : $t("cl.pickFolder")}</button>
+        <button class="pick" onclick={() => chooseFolder()}>{folder ? $t("cl.changeFolder") : $t("cl.pickFolder")}</button>
       </div>
     </div>
 
@@ -644,7 +654,7 @@
   .scard { display: flex; align-items: center; gap: 14px; padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
   .sc-ic { width: 42px; height: 42px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 11px; }
   .sc-ic.dup { color: var(--accent); background: var(--accent-tint); }
-  .sc-ic.big { color: #b06a2c; background: #fbf1ec; }
+  .sc-ic.big { color: #f0a35e; background: rgba(240, 163, 94, 0.15); }
   .sc-body { flex: 1; min-width: 0; }
   .sc-title { margin: 0 0 3px; font-size: 14px; font-weight: 640; color: var(--ink); }
   .sc-meta { margin: 0; font-size: 12.5px; color: var(--ink-soft); }

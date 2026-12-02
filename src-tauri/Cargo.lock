@@ -3542,6 +3542,7 @@ dependencies = [
  "fastembed",
  "flate2",
  "image",
+ "libc",
  "lopdf",
  "pdf-extract",
  "quick-xml 0.30.0",
@@ -3560,6 +3561,7 @@ dependencies = [
  "tauri-plugin-store",
  "trash",
  "ureq",
+ "windows-sys 0.59.0",
  "zerocopy 0.7.35",
  "zip",
 ]

@@ -1,4 +1,6 @@
-# Personal Data Layer — Hướng dẫn cài đặt & sử dụng (macOS)
+# BIZZTALK — Hướng dẫn cài đặt & sử dụng (macOS)
+
+> **Đổi tên (12/2026):** app nay tên **BIZZTALK** (trước đây: Personal Data Layer). Dữ liệu và cài đặt cũ được giữ nguyên. Bản cũ cài trước đó vẫn nằm trong máy dưới tên cũ — có thể gỡ bản cũ sau khi đã mở BIZZTALK.
 
 Ứng dụng giúp bạn **tìm kiếm và sắp xếp tài liệu ngay trên máy** — riêng tư, chạy hoàn toàn offline, dữ liệu không rời khỏi máy bạn.
 
@@ -8,8 +10,8 @@
 
 Có 2 bản `.dmg` khác nhau tùy loại chip Mac. **Mở nhầm bản sẽ không mở được app** (không phải lỗi, chỉ là sai bản):
 
-- **Mac dùng chip Apple (M1/M2/M3/M4...)** → tải bản **`Asoka-macOS-apple-silicon`**.
-- **Mac dùng chip Intel (đời cũ hơn)** → tải bản **`Asoka-macOS-intel`**.
+- **Mac dùng chip Apple (M1/M2/M3/M4...)** → tải bản **`BIZZTALK-macOS-apple-silicon-full` (hoặc `-lite`)**.
+- **Mac dùng chip Intel (đời cũ hơn)** → tải bản **`BIZZTALK-macOS-intel-full` (hoặc `-lite`)**.
 
 **Không biết máy mình chip gì?** Bấm biểu tượng  Apple góc trên trái → **"Giới thiệu về Mac này"** (About This Mac) → xem dòng **Chip** hoặc **Processor**:
 - Ghi "Apple M1/M2/M3..." → dùng bản **apple-silicon**.
@@ -31,7 +33,7 @@ Có 2 bản `.dmg` khác nhau tùy loại chip Mac. **Mở nhầm bản sẽ kh�
 
 **Cách mở (bắt buộc lần đầu):**
 1. Vào thư mục **Applications**.
-2. **Bấm chuột phải** vào **Personal Data Layer** (hoặc giữ phím **Control** rồi bấm).
+2. **Bấm chuột phải** vào **BIZZTALK** (hoặc giữ phím **Control** rồi bấm).
 3. Chọn **Mở** (Open).
 4. Hộp thoại cảnh báo hiện ra → bấm **Mở** (Open) một lần nữa.
 
@@ -45,7 +47,7 @@ Nếu làm Bước 2 mà vẫn báo *"...bị hỏng và không thể mở"* ho�
 2. **Dán nguyên dòng lệnh sau** vào Terminal rồi bấm **Enter**:
 
 ```
-xattr -cr "/Applications/Personal Data Layer.app"
+xattr -cr "/Applications/BIZZTALK.app"
 ```
 
 3. Sau khi chạy xong (không báo gì là thành công), **mở lại app** bằng chuột phải → Mở (như Bước 2).
@@ -59,7 +61,7 @@ Khi app cần đọc tài liệu (Desktop / Documents / Downloads), macOS sẽ h
 **Nếu tìm kiếm không ra file** (app không đọc được thư mục):
 1. Mở **System Settings** (Cài đặt hệ thống).
 2. Vào **Privacy & Security** (Quyền riêng tư & Bảo mật) → **Full Disk Access** (Toàn quyền truy cập ổ đĩa).
-3. Bật công tắc cho **Personal Data Layer**.
+3. Bật công tắc cho **BIZZTALK**.
 4. Mở lại app.
 
 ---

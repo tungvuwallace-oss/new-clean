@@ -932,6 +932,20 @@ export const toolPdfCompress = (paths: string[], level: "strong" | "medium" | "l
     method: "basic",
   }));
 
+/** Total / free bytes of the disk holding the home folder. */
+export const diskUsage = () =>
+  tool<{ total: number; free: number }>("disk_usage", {}, () => ({ total: 512e9, free: 347e9 }));
+
+/** The user's Downloads folder (null if unknown). */
+export async function downloadsFolder(): Promise<string | null> {
+  try {
+    const { downloadDir } = await import("@tauri-apps/api/path");
+    return await downloadDir();
+  } catch {
+    return import.meta.env.DEV ? "/Users/mac/Downloads" : null;
+  }
+}
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));

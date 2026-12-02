@@ -25,6 +25,7 @@
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { recordActivity } from "../stores/activity";
+  import { toolRequest } from "../stores/ui";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
   type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall";
@@ -37,13 +38,13 @@
   const LO_URL = "https://www.libreoffice.org/download/download-libreoffice/";
   const GS_URL = "https://ghostscript.com/releases/gsdnld.html";
 
-  const CARDS: { id: ToolId; mode: Mode; color: string; tint: string }[] = [
-    { id: "archive", mode: "zip", color: "#2F6F4F", tint: "#E3EFE7" },
-    { id: "img2pdf", mode: "img2pdf", color: "#2B5FAD", tint: "#E6ECF6" },
-    { id: "pdf", mode: "merge", color: "#B03A2E", tint: "#F8E5E2" },
-    { id: "shrink", mode: "shrink", color: "#9A5A1C", tint: "#F3E9DF" },
-    { id: "office", mode: "office", color: "#1F5FA8", tint: "#E4EDF8" },
-    { id: "pdfsmall", mode: "pdfsmall", color: "#6D3FB3", tint: "#EEE7F8" },
+  const CARDS: { id: ToolId; mode: Mode; fg: string; color: string; tint: string }[] = [
+    { id: "archive", mode: "zip", fg: "#6EE7A0", color: "#2F6F4F", tint: "rgba(59, 165, 92, 0.16)" },
+    { id: "img2pdf", mode: "img2pdf", fg: "#8EC0FF", color: "#2B5FAD", tint: "rgba(92, 162, 247, 0.16)" },
+    { id: "pdf", mode: "merge", fg: "#FF8A8A", color: "#B03A2E", tint: "rgba(229, 72, 77, 0.16)" },
+    { id: "shrink", mode: "shrink", fg: "#F7B57A", color: "#9A5A1C", tint: "rgba(240, 163, 94, 0.16)" },
+    { id: "office", mode: "office", fg: "#8EC0FF", color: "#1F5FA8", tint: "rgba(92, 162, 247, 0.16)" },
+    { id: "pdfsmall", mode: "pdfsmall", fg: "#C9B2FF", color: "#6D3FB3", tint: "rgba(167, 139, 250, 0.18)" },
   ];
   const MODES: Record<ToolId, Mode[]> = {
     archive: ["zip", "unzip"],
@@ -115,6 +116,15 @@
     setMode(m);
     if (id === "office" || id === "pdfsmall") void checkHelpers();
   }
+  // Opened from the home screen / command box with a specific tool.
+  $effect(() => {
+    const r = $toolRequest;
+    if (r) {
+      toolRequest.set(null);
+      openTool(r.tool as ToolId, r.mode as Mode);
+    }
+  });
+
   function setMode(m: Mode) {
     mode = m;
     files = [];
@@ -226,7 +236,7 @@
       <div class="grid">
         {#each CARDS as c (c.id)}
           <div class="card">
-            <span class="ic" style:color={c.color} style:background={c.tint} aria-hidden="true">
+            <span class="ic" style:color={c.fg} style:background={c.tint} aria-hidden="true">
               {#if c.id === "archive"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M12 3v2M12 7v2M12 11v2"></path><rect x="10" y="14" width="4" height="4" rx="1"></rect></svg>
               {:else if c.id === "img2pdf"}

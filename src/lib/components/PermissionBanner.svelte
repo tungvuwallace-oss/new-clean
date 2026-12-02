@@ -56,11 +56,11 @@
     gap: 12px;
     padding: 12px 16px;
     margin: 0 0 20px;
-    background: #fbf1ec;
-    border: 1px solid #f0dccf;
+    background: rgba(232, 116, 59, 0.12);
+    border: 1px solid rgba(232, 116, 59, 0.35);
     border-radius: var(--radius);
   }
-  .ic { color: var(--warn); flex-shrink: 0; margin-top: 1px; }
+  .ic { color: #f0965e; flex-shrink: 0; margin-top: 1px; }
   .text { flex: 1; min-width: 0; }
   .title { margin: 0 0 3px; font-size: 13px; font-weight: 640; color: var(--ink); }
   .sub { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-soft); }

@@ -45,7 +45,7 @@
           <rect x="4" y="14.6" width="16" height="3.4" rx="1.4" fill="currentColor" />
         </svg>
       </span>
-      <span class="name">Personal Data Layer</span>
+      <span class="name">BIZZTALK</span>
     </div>
   </div>
 

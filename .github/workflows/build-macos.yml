@@ -38,6 +38,6 @@ jobs:
           fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Asoka-macOS-${{ matrix.target.arch }}-${{ matrix.flavor }}
+          name: BIZZTALK-macOS-${{ matrix.target.arch }}-${{ matrix.flavor }}
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error

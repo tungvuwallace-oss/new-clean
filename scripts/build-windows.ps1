@@ -1,4 +1,4 @@
-# Build a Windows installer (.exe / NSIS) for Asoka. Run in PowerShell from the
+# Build a Windows installer (.exe / NSIS) for BIZZTALK. Run in PowerShell from the
 # project root:  .\scripts\build-windows.ps1
 # Requirements: Node.js, Rust (rustup, MSVC toolchain), Visual Studio Build Tools
 # (C++), WebView2 runtime (preinstalled on Win10/11).

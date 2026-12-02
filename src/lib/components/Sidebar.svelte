@@ -224,6 +224,6 @@
   .index-status.muted { color: var(--ink-faint); }
   .idx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .idx-row .index-status { flex: 1; min-width: 0; }
-  .cancel { flex-shrink: 0; height: 22px; padding: 0 9px; font-size: 11px; font-weight: 600; color: var(--warn); background: #fbf1ec; border: 1px solid #f0dccf; border-radius: 999px; }
-  .cancel:hover { background: #f6e3d8; }
+  .cancel { flex-shrink: 0; height: 22px; padding: 0 9px; font-size: 11px; font-weight: 600; color: #f7b08a; background: rgba(232, 116, 59, 0.12); border: 1px solid #f0dccf; border-radius: 999px; }
+  .cancel:hover { background: rgba(232, 116, 59, 0.22); }
 </style>

@@ -1151,3 +1151,18 @@ npm run tauri icon src-tauri/icons/source.png
 > + Ghostscript 10.02 thật (docx + csv → PDF, file hỏng bị bỏ qua, nén 3 mức nhỏ dần, PDF hỏng bị bỏ
 > qua, timeout kill), pdftotext xác nhận chữ tiếng Việt có dấu giữ nguyên, cargo check Full + Lite,
 > svelte-check, Playwright.
+
+> **BIZZTALK — đổi tên + giao diện mới (theo thiết kế "BIZZTALK · Trang chủ (gọn)", B2 núi đêm).**
+> Đổi tên hiển thị: productName/tiêu đề cửa sổ "BIZZTALK" (Lite: "BIZZTALK Lite"), tên bộ cài trong CI
+> `BIZZTALK-…`, hướng dẫn cài đặt. GIỮ NGUYÊN identifier (com.personaldatalayer.desktop / .lite) nên
+> thư mục dữ liệu, index, cài đặt của người dùng cũ còn nguyên; app cũ đã cài vẫn tồn tại dưới tên cũ.
+> Giao diện: theme tối toàn app (đổi token trong app.css; thêm `--surface` vốn bị dùng mà chưa khai báo),
+> font đóng gói offline (Be Vietnam Pro + Chakra Petch, ~530 KB), thanh bên mới có logo + nhãn
+> (Trang chủ, Công cụ, Dọn dẹp, Sắp xếp, Hỏi tài liệu [chỉ Full], Cài đặt). **Trang chủ mới** (HomeView):
+> lời chào theo tên trong hồ sơ, nền núi đêm, ô hỏi hiểu lệnh bằng quy tắc (`lib/intent.ts`, chạy cả bản
+> Lite; câu không hiểu → chuyển sang Hỏi tài liệu ở bản Full, gợi ý câu mẫu ở bản Lite), 6 ô công cụ dẫn
+> thẳng tới công cụ tương ứng, thanh ổ đĩa 20 ô dùng số liệu THẬT (lệnh `disk_usage`: statvfs /
+> GetDiskFreeSpaceExW), "Dọn nhanh" mở Dọn dẹp và tự quét thư mục Tải về. Thanh trên cùng cũ chỉ còn
+> trong Hỏi tài liệu. Sửa các màu sáng viết cứng (banner quyền, ô biểu tượng) cho hợp nền tối.
+> Verify: intent 14/14 câu mẫu, svelte-check 0 lỗi/0 cảnh báo, vite build, cargo check (Lite), soát
+> ảnh chụp mọi màn hình bằng Playwright (không lỗi JS).

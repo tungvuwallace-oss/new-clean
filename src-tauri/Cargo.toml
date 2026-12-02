@@ -47,6 +47,14 @@ flate2 = "1"
 tar = "0.4"
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }
 
+# Disk usage for the home screen (statvfs / GetDiskFreeSpaceExW). Both crates
+# are already in the dependency tree.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
 [features]
 # "ai" = Full flavor (semantic search, topic sort, chat). Lite = Clean + Sort only:
 #   npm run tauri build -- --config src-tauri/tauri.lite.conf.json -- --no-default-features

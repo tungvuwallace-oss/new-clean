@@ -1,63 +1,122 @@
 <script lang="ts">
+  // BIZZTALK sidebar: brand on top, big labelled items. "Hỏi tài liệu" (AI
+  // notebooks) only exists in Full mode.
   import { section, type Section } from "../stores/ui";
   import { t } from "../i18n";
   import { appMode } from "../stores/settings";
 
-  const items: { id: Section; key: string; icon: "grid" | "tree" | "clean" | "tools" | "gear" }[] = [
-    { id: "notebooks", key: "nav.sessions", icon: "grid" },
-    { id: "topics", key: "nav.topics", icon: "tree" },
-    { id: "cleaner", key: "nav.cleaner", icon: "clean" },
+  type Icon = "home" | "tools" | "clean" | "sort" | "ask" | "gear";
+  const items: { id: Section; key: string; icon: Icon; fullOnly?: boolean }[] = [
+    { id: "home", key: "nav.home", icon: "home" },
     { id: "tools", key: "nav.tools", icon: "tools" },
+    { id: "cleaner", key: "nav.cleaner", icon: "clean" },
+    { id: "topics", key: "nav.topics", icon: "sort" },
+    { id: "notebooks", key: "nav.sessions", icon: "ask", fullOnly: true },
     { id: "settings", key: "nav.settings", icon: "gear" },
   ];
+  const visible = $derived(items.filter((it) => !it.fullOnly || $appMode === "full"));
 </script>
 
-<nav class="rail" aria-label="Menu">
-  {#each items.filter((it) => $appMode === "full" || it.id !== "notebooks") as it (it.id)}
-    <button class="item" class:on={$section === it.id} onclick={() => section.set(it.id)}>
-      <span class="ic" aria-hidden="true">
-        {#if it.icon === "grid"}
-          <svg viewBox="0 0 24 24" width="20" height="20"><rect x="4" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="13" y="4" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="4" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /><rect x="13" y="13" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
-        {:else if it.icon === "tree"}
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 6h6M4 12h10M4 18h7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /><circle cx="18" cy="12" r="2" fill="none" stroke="currentColor" stroke-width="1.6" /><circle cx="15" cy="18" r="2" fill="none" stroke="currentColor" stroke-width="1.6" /></svg>
-        {:else if it.icon === "clean"}
-          <svg viewBox="0 0 24 24" width="20" height="20"><path d="M14 3l3 3-8 8-3-3z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M6 11l-2 6 6-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" /><path d="M17 6l2-2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-        {:else if it.icon === "tools"}
-          <svg viewBox="0 0 24 24" width="20" height="20"><rect x="4" y="7" width="16" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 12h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-        {:else}
-          <svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
-        {/if}
-      </span>
-      <span class="lbl">{$t(it.key)}</span>
-    </button>
-  {/each}
+<nav class="side" aria-label="Menu">
+  <button class="brand" onclick={() => section.set("home")} aria-label="BIZZTALK — Trang chủ">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="28" height="28"><path d="M6 3h7.5a4 4 0 0 1 2.6 7A4.5 4.5 0 0 1 14 21H6z" fill="#fff" /><path d="M13.6 6.5 10 12.5h3.2l-1.4 5 4.6-7h-3.3z" fill="#FFC93C" /></svg>
+    </span>
+    <span class="name">BIZZTALK</span>
+  </button>
+
+  <div class="items">
+    {#each visible as it (it.id)}
+      <button class="item" class:on={$section === it.id} aria-current={$section === it.id ? "page" : undefined} onclick={() => section.set(it.id)}>
+        <span class="ic" aria-hidden="true">
+          {#if it.icon === "home"}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 3 2.5 11h2.5v9h5v-6h4v6h5v-9h2.5z" /></svg>
+          {:else if it.icon === "tools"}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5" /><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12h18" /></svg>
+          {:else if it.icon === "clean"}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 6 6-7 7-6-6z" /><path d="M7 11 3 20l9-4" /></svg>
+          {:else if it.icon === "sort"}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M8 13h8M8 16h5" /></svg>
+          {:else if it.icon === "ask"}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
+          {:else}
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1" /></svg>
+          {/if}
+        </span>
+        <span class="lbl">{$t(it.key)}</span>
+      </button>
+    {/each}
+  </div>
 </nav>
 
 <style>
-  .rail {
-    width: 72px;
+  .side {
+    width: 184px;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-    padding: 10px 8px;
-    background: var(--bg);
-    border-right: 1px solid var(--line);
+    gap: 28px;
+    padding: 26px 14px;
+    background: var(--sidebar);
+    border-right: 1px solid #1c2640;
   }
-  .item {
+  .brand {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    padding: 9px 4px;
+    gap: 8px;
     border: none;
     background: none;
-    border-radius: var(--radius);
-    color: var(--ink-faint);
+    color: var(--ink);
+    padding: 0;
   }
-  .item:hover { background: rgba(0, 0, 0, 0.04); color: var(--ink-soft); }
-  .item.on { background: var(--accent-tint); color: var(--accent-ink); }
-  .ic { display: inline-flex; }
-  .lbl { font-size: 10.5px; font-weight: 550; letter-spacing: -0.01em; }
+  .logo {
+    width: 52px;
+    height: 52px;
+    border-radius: 15px;
+    background: linear-gradient(135deg, #7b86ff, var(--accent));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 20px var(--accent-glow);
+  }
+  .name {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+  }
+  .items {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 50px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 14px;
+    background: none;
+    color: #c9d3ea;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: left;
+  }
+  .item:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: #fff;
+  }
+  .item.on {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 700;
+    box-shadow: 0 0 16px var(--accent-glow);
+  }
+  .ic {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
 </style>

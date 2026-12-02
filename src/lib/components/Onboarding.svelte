@@ -222,7 +222,7 @@
     await setAppMode(chosenMode);
     if (chosenMode === "lite") {
       await setOnboarded().catch(() => {});
-      section.set("cleaner");
+      section.set("home");
       showOnboarding.set(false);
       return;
     }
@@ -247,7 +247,10 @@
 
     {#if step === 1}
       <div class="ob-body">
-        <div class="ob-logo">🧠</div>
+        <div class="ob-brand" aria-hidden="true">
+          <span class="ob-mark"><svg viewBox="0 0 24 24" width="34" height="34"><path d="M6 3h7.5a4 4 0 0 1 2.6 7A4.5 4.5 0 0 1 14 21H6z" fill="#fff" /><path d="M13.6 6.5 10 12.5h3.2l-1.4 5 4.6-7h-3.3z" fill="#FFC93C" /></svg></span>
+          <span class="ob-name">BIZZTALK</span>
+        </div>
         <h1>{$t("ob.welcomeTitle")}</h1>
         <p class="ob-lead">{$t("ob.welcomeBody")}</p>
         {#if $flavor === "lite"}
@@ -491,7 +494,6 @@
   .ctask-name { font-size: 13.5px; font-weight: 640; color: var(--ink); }
   .ctask-state { font-size: 12.5px; color: var(--accent); font-weight: 600; text-align: right; }
   .enter-link { align-self: center; margin-top: 8px; background: none; border: none; color: var(--ink-soft); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
-  .ob-logo { font-size: 44px; }
   h1 { font-size: 23px; font-weight: 730; color: var(--ink); margin: 0; }
   .ob-lead { font-size: 13.5px; color: var(--ink-soft); margin: 0; line-height: 1.55; }
   .pfield { display: flex; flex-direction: column; gap: 5px; }
@@ -526,4 +528,7 @@
   .ob-mode.on { border-color: var(--accent); background: var(--accent-tint); }
   .ob-mode-t { font-size: 14px; font-weight: 640; color: var(--ink); }
   .ob-mode-d { font-size: 12px; color: var(--ink-soft); line-height: 1.45; }
+  .ob-brand { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+  .ob-mark { width: 60px; height: 60px; border-radius: 17px; background: linear-gradient(135deg, #7b86ff, var(--accent)); display: flex; align-items: center; justify-content: center; box-shadow: 0 0 22px var(--accent-glow); }
+  .ob-name { font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: 0.06em; color: var(--ink); }
 </style>
