@@ -1101,4 +1101,5 @@ npm run tauri icon src-tauri/icons/source.png
 > Lite thay `embed.rs` bằng `embed_lite.rs` (cùng API, luôn báo "không có AI"), không gói model 120MB,
 > có productName/identifier riêng ("Personal Data Layer Lite", com.personaldatalayer.lite) nên cài song
 > song với bản Full. Lệnh `build_flavor` → frontend khoá chế độ Lite (onboarding/Cài đặt không cho chọn
-> Full). CI macOS/Windows build ma trận full × lite. Verify: cargo check cả 2 bản, svelte-check.
+> Full). CI macOS/Windows build ma trận full × lite. Verify: cargo check cả 2 bản, svelte-check, build
+> release Lite thật trên Linux qua đúng lệnh trên → `.deb` 5,2 MB (binary 11,8 MB), không ONNX/model.
