@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:build:lite": "tauri build --config src-tauri/tauri.lite.conf.json -- --no-default-features"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

@@ -71,7 +71,7 @@ các file _cùng kích thước_, nên thường cũng chỉ mất vài giây đ
 | **B0 (đã làm trong commit này)** | Tối ưu Dọn dẹp + Sắp xếp. Sắp xếp **không cần AI** (theo loại file / theo tháng) và tự chuyển sang chế độ này khi thư mục chưa được index (xem mục 7) | xong |
 | **B1 (đã làm)** | Cờ `appMode` (Lite / Full), chọn ở bước chào mừng của onboarding hoặc trong Cài đặt. Lite: ẩn Phiên/Chat, bỏ qua hồ sơ và các bước AI, không chạy worker index/reconcile, không khởi động hay dò Ollama, chỉ sắp xếp theo loại/tháng, Cài đặt chỉ còn Chế độ và Ngôn ngữ | xong |
 | B2 | Chế độ "Theo chủ đề (AI)" chỉ dùng embedding; đặt tên bằng Ollama nếu có, không có thì dùng nhãn trích xuất (đã có) | 0,5 ngày |
-| B3 | Cargo feature `ai` bọc `fastembed`/`sqlite-vec`/`pdf-extract`/runtime Ollama, build ra **bản Lite** (nhỏ, không ONNX) và **bản Full** | 2–3 ngày |
+| **B3 (đã làm)** | Cargo feature `ai` (mặc định bật) bọc `fastembed` + ONNX Runtime; bản Lite build `--no-default-features` với `tauri.lite.conf.json` (không gói model 120MB, tên/identifier riêng nên cài song song được), app tự khoá chế độ Lite. Script `build-dmg.sh --lite`, `build-windows.ps1 -Lite`, `npm run tauri:build:lite`; CI build cả 2 bản. Chưa gate `sqlite-vec`/`pdf-extract`/Ollama runtime: chúng nhỏ, gate thêm chỉ làm code rối mà không giảm đáng kể dung lượng | xong |
 | B4 | Dọn dẹp nâng cao không cần AI: tìm ảnh gần giống (perceptual hash), quy tắc tự sắp xếp Downloads, lịch sử thao tác | 3–5 ngày |
 | B5 | Chỉ đầu tư tiếp vào chat AI nếu kết quả đo ở mục 6 đạt ngưỡng | tuỳ kết quả |
 

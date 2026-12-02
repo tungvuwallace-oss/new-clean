@@ -1094,3 +1094,11 @@ npm run tauri icon src-tauri/icons/source.png
 > index/năng lực máy/OCR. Đổi chế độ có hiệu lực ngay (dừng/khởi động dịch vụ). Sửa luôn khoảng cách
 > giữa các khối trong Cài đặt (trước dính sát nhau). Verify: svelte-check, vite build, chạy thử
 > trên trình duyệt bằng Playwright (thanh điều hướng ẩn "Phiên" khi bật Lite, không lỗi JS).
+
+> **B3: Hai bản build Full / Lite.** `fastembed` (kéo ONNX Runtime) thành Cargo feature `ai`, bật
+> mặc định. Bản Lite: `npm run tauri:build:lite` (= `tauri build --config src-tauri/tauri.lite.conf.json
+> -- --no-default-features`), hoặc `bash scripts/build-dmg.sh --lite` / `.\scripts\build-windows.ps1 -Lite`.
+> Lite thay `embed.rs` bằng `embed_lite.rs` (cùng API, luôn báo "không có AI"), không gói model 120MB,
+> có productName/identifier riêng ("Personal Data Layer Lite", com.personaldatalayer.lite) nên cài song
+> song với bản Full. Lệnh `build_flavor` → frontend khoá chế độ Lite (onboarding/Cài đặt không cho chọn
+> Full). CI macOS/Windows build ma trận full × lite. Verify: cargo check cả 2 bản, svelte-check.

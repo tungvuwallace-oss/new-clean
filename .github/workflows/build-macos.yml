@@ -4,13 +4,16 @@ on:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        include:
+        target:
           - runner: macos-14
             arch: apple-silicon
           - runner: macos-13
             arch: intel
-    runs-on: ${{ matrix.runner }}
+        # full = có AI (ONNX Runtime + model); lite = chỉ Dọn dẹp & Sắp xếp.
+        flavor: [full, lite]
+    runs-on: ${{ matrix.target.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,10 +23,18 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.flavor }}
       - run: npm install
-      - run: npm run tauri build
+      - name: Build (${{ matrix.flavor }})
+        shell: bash
+        run: |
+          if [ "${{ matrix.flavor }}" = "lite" ]; then
+            npm run tauri:build:lite
+          else
+            npm run tauri build
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Asoka-macOS-${{ matrix.arch }}
+          name: Asoka-macOS-${{ matrix.target.arch }}-${{ matrix.flavor }}
           path: src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error

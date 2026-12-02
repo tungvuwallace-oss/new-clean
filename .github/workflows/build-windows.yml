@@ -3,6 +3,11 @@ on:
   workflow_dispatch: {}
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # full = có AI (ONNX Runtime + model); lite = chỉ Dọn dẹp & Sắp xếp.
+        flavor: [full, lite]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,10 +18,18 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.flavor }}
       - run: npm install
-      - run: npm run tauri build
+      - name: Build (${{ matrix.flavor }})
+        shell: bash
+        run: |
+          if [ "${{ matrix.flavor }}" = "lite" ]; then
+            npm run tauri:build:lite
+          else
+            npm run tauri build
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Asoka-Windows-Installer
+          name: Asoka-Windows-Installer-${{ matrix.flavor }}
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error

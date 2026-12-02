@@ -1,6 +1,6 @@
 import { writable, get } from "svelte/store";
 import { load, type Store } from "@tauri-apps/plugin-store";
-import { ollamaStatus, type OllamaStatus } from "../bridge";
+import { ollamaStatus, buildFlavor, type OllamaStatus } from "../bridge";
 
 export const ollama = writable<OllamaStatus>({ running: false, models: [] });
 /** Whether AI answering (Ollama) is on. */
@@ -13,6 +13,9 @@ export const aiModel = writable<string>("");
  *  light on 8GB machines. See DANH-GIA-AI-LOCAL.md (B1). */
 export type AppMode = "full" | "lite";
 export const appMode = writable<AppMode>("full");
+/** Which binary this is. A "lite" build has no AI inside, so it is locked to
+ *  Lite mode and never offers Full. */
+export const flavor = writable<"full" | "lite">("full");
 
 let store: Store | null = null;
 const FILE = "settings.json";
@@ -28,16 +31,19 @@ function pickDefaultModel(models: string[], saved?: string): string {
 export async function initSettings(): Promise<void> {
   let savedEnabled: boolean | undefined;
   let savedModel: string | undefined;
+  flavor.set(await buildFlavor());
+  let savedMode: AppMode | undefined;
   try {
     store = await load(FILE, { autoSave: false });
-    const savedMode = await store.get<AppMode>("appMode");
-    // Existing installs keep the full app; new users choose during onboarding.
-    appMode.set(savedMode === "lite" ? "lite" : "full");
+    savedMode = await store.get<AppMode>("appMode");
     savedEnabled = await store.get<boolean>("aiEnabled");
     savedModel = await store.get<string>("aiModel");
   } catch {
     store = null;
   }
+  // Lite builds are always Lite. Full builds: existing installs keep the full
+  // app; new users choose during onboarding.
+  appMode.set(get(flavor) === "lite" || savedMode === "lite" ? "lite" : "full");
   // Lite never talks to Ollama — don't even probe it.
   if (get(appMode) === "lite") {
     aiEnabled.set(false);
@@ -103,6 +109,7 @@ export async function applyAppMode(mode: AppMode): Promise<void> {
 }
 
 export async function setAppMode(mode: AppMode): Promise<void> {
+  if (get(flavor) === "lite") mode = "lite"; // Lite builds cannot run AI
   appMode.set(mode);
   if (mode === "lite") aiEnabled.set(false);
   await persist();

@@ -1,0 +1,9 @@
+{
+  "productName": "Personal Data Layer Lite",
+  "identifier": "com.personaldatalayer.lite",
+  "bundle": {
+    "resources": null,
+    "shortDescription": "Offline file clean-up and sorting",
+    "longDescription": "Offline, local-first file clean-up and sorting: duplicates, large and junk files, empty folders, sort by type or month — with undo. No AI, no background indexing."
+  }
+}

@@ -26,7 +26,7 @@
     type Capability,
   } from "../bridge";
   import { showOnboarding } from "../stores/onboarding";
-  import { refreshOllama, setAppMode, type AppMode } from "../stores/settings";
+  import { refreshOllama, setAppMode, flavor, type AppMode } from "../stores/settings";
   import { section } from "../stores/ui";
   import { refreshWatchRoots, runScan, startWorker } from "../stores/watch";
   import { refreshCapability } from "../stores/capability";
@@ -214,6 +214,10 @@
   // Step 1 choice: Full (AI) continues the wizard; Lite (Clean + Sort only)
   // needs no profile, folders, Ollama or model — straight into the app.
   let chosenMode = $state<AppMode>("full");
+  // A Lite build has no AI inside: no choice to make.
+  $effect(() => {
+    if ($flavor === "lite") chosenMode = "lite";
+  });
   async function startWithMode() {
     await setAppMode(chosenMode);
     if (chosenMode === "lite") {
@@ -246,6 +250,9 @@
         <div class="ob-logo">🧠</div>
         <h1>{$t("ob.welcomeTitle")}</h1>
         <p class="ob-lead">{$t("ob.welcomeBody")}</p>
+        {#if $flavor === "lite"}
+          <p class="ob-lead">{$t("mode.liteBuild")}</p>
+        {:else}
         <div class="ob-modes" role="radiogroup" aria-label={$t("mode.title")}>
           {#each ["lite", "full"] as m (m)}
             <button
@@ -260,6 +267,7 @@
             </button>
           {/each}
         </div>
+        {/if}
       </div>
       <div class="ob-actions">
         <button class="ghost" onclick={skipAll}>{$t("ob.skip")}</button>

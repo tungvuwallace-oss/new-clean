@@ -444,6 +444,16 @@ export async function proposeFolderSort(folder: string): Promise<SortProposalIte
   }
 }
 
+/** "full" = built with local AI; "lite" = Clean + Sort build (no AI inside).
+ *  Outside Tauri (browser preview) we report "full". */
+export async function buildFlavor(): Promise<"full" | "lite"> {
+  try {
+    return (await invoke<string>("build_flavor")) === "lite" ? "lite" : "full";
+  } catch {
+    return "full";
+  }
+}
+
 /** Rule-based sort proposal (no AI, any file type): files directly inside
  *  `folder`, grouped by type or by modified year-month. Touches nothing. */
 export async function proposeRuleSort(folder: string, mode: "type" | "date"): Promise<SortProposalItem[]> {

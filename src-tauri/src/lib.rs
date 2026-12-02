@@ -7,6 +7,11 @@ use tauri::{Emitter, Manager, State};
 
 mod chunk;
 mod cleaner;
+#[cfg(feature = "ai")]
+mod embed;
+// Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
+#[cfg(not(feature = "ai"))]
+#[path = "embed_lite.rs"]
 mod embed;
 mod enrich;
 mod extract;
@@ -1683,6 +1688,13 @@ fn setup_ollama_runtime(app: tauri::AppHandle) -> Result<(), String> {
 
 /// The current OS, so the frontend can hide platform-specific UI (e.g. the macOS
 /// Full Disk Access shortcut on Windows).
+/// Which build this is: "full" (with local AI) or "lite" (Clean + Sort only,
+/// built with `--no-default-features`). The UI locks Lite builds to Lite mode.
+#[tauri::command]
+fn build_flavor() -> &'static str {
+    if cfg!(feature = "ai") { "full" } else { "lite" }
+}
+
 #[tauri::command(async)]
 fn os_platform() -> String {
     #[cfg(target_os = "macos")]
@@ -2965,6 +2977,7 @@ pub fn run() {
             apply_folder_sort,
             undo_folder_sort,
             has_sort_undo,
+            build_flavor,
             propose_rule_sort,
             delete_index,
             list_dir,

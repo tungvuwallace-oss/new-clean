@@ -4,6 +4,7 @@
     aiEnabled,
     appMode,
     setAppMode,
+    flavor,
     aiModel,
     refreshOllama,
     setAiEnabled,
@@ -101,6 +102,9 @@
 
     <section class="block">
       <div class="block-head"><h2>{$t("mode.title")}</h2></div>
+      {#if $flavor === "lite"}
+        <p class="wsub">{$t("mode.liteBuild")}</p>
+      {:else}
       <div class="modes">
         {#each ["lite", "full"] as m (m)}
           <label class="mode-opt" class:on={$appMode === m}>
@@ -112,6 +116,7 @@
           </label>
         {/each}
       </div>
+      {/if}
     </section>
 
     {#if $appMode === "full"}
