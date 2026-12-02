@@ -7,9 +7,12 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - runner: macos-14
+          # macos-13 (Dec 2025) and macos-14 (Nov 2026) runner images are retired.
+          # macos-15-intel is GitHub's last x86_64 image (supported until ~Aug 2027);
+          # after that, Intel Macs need a cross-compiled build from an arm runner.
+          - runner: macos-15
             arch: apple-silicon
-          - runner: macos-13
+          - runner: macos-15-intel
             arch: intel
         # full = có AI (ONNX Runtime + model); lite = chỉ Dọn dẹp & Sắp xếp.
         flavor: [full, lite]
@@ -18,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:

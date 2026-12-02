@@ -1115,3 +1115,8 @@ npm run tauri icon src-tauri/icons/source.png
 > Hoàn tác thì tạm tắt quy tắc. (3) **Lịch sử thao tác** (`stores/activity.ts`, `activity.json`):
 > xoá/sắp xếp/hoàn tác/tự động, xem ở nút "Lịch sử" trang Dọn dẹp. Verify: cargo test 12/12 (cleaner +
 > similar), cargo check Full + Lite, svelte-check, chạy thử UI bằng Playwright.
+
+> **Sửa CI macOS: runner đã bị GitHub ngừng.** `macos-13` ngừng 4/12/2025, `macos-14` ngừng 2/11/2026
+> → workflow cũ không chạy được job Mac nào. Đổi sang `macos-15` (Apple Silicon) + `macos-15-intel`
+> (Intel — image x86_64 cuối cùng của GitHub, hỗ trợ tới ~8/2027; sau đó cần cross-compile bản Intel
+> từ máy arm). Node build 20 → 22 (Node 20 đã hết hỗ trợ). Verify: YAML hợp lệ; chưa chạy workflow thật.
