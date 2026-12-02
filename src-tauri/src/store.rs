@@ -782,6 +782,21 @@ pub fn missing_doc_ids(conn: &Connection) -> rusqlite::Result<Vec<i64>> {
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
+/// A file was moved on disk by the app itself (Topic/Folder Sort or its undo):
+/// point the existing row at the new path so its chunks/vectors/summary are
+/// kept and nothing is re-indexed. No-op when the old path is not indexed or the
+/// new path already has a row (UNIQUE) — the next scan reconciles that case.
+pub fn relink_document_path(conn: &Connection, from: &str, to: &str) -> rusqlite::Result<usize> {
+    let name = std::path::Path::new(to)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    conn.execute(
+        "UPDATE OR IGNORE documents SET path=?2, name=?3 WHERE path=?1",
+        params![from, to, name],
+    )
+}
+
 /// Mark a file missing (deleted on disk). Keeps chunks/vectors/facts/summary so
 /// it can be restored or purged later; only content-indexed files transition
 /// (queued/failed rows just get dropped by the caller if desired).

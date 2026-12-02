@@ -4,9 +4,14 @@ import type { SortProposalItem } from "../bridge";
 // One folder "box" (sector) on the Topic Sort screen. Each box sorts its own
 // folder independently, with its own proposal, status and undo. Kept in a store
 // so the whole set survives tab switches.
+/** "ai" = group by content (needs indexed docs + embeddings, optional Ollama
+ *  naming); "type"/"date" = rule-based, instant, works for every file. */
+export type SortMode = "ai" | "type" | "date";
+
 export interface SortBox {
   id: number;
   folder: string;
+  mode: SortMode;
   proposal: SortProposalItem[];
   proposing: boolean;
   applying: boolean;

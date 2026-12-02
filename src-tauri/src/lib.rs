@@ -6,6 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, Manager, State};
 
 mod chunk;
+mod cleaner;
 mod embed;
 mod enrich;
 mod extract;
@@ -708,77 +709,20 @@ struct FileMeta {
     mtime: i64, // unix seconds; 0 if unknown
 }
 
-/// Recursively scan a folder for files (metadata only — light). Skips hidden
-/// entries and node_modules; capped to avoid runaway scans.
+/// Recursively scan a folder for the Cleaner (metadata only). Never follows
+/// symlinks and never enters app-managed data (Library, *.photoslibrary, *.app…).
+/// See cleaner.rs for the safety rules.
 #[tauri::command(async)]
-fn scan_files_deep(path: String) -> Result<Vec<FileMeta>, String> {
-    let mut out: Vec<FileMeta> = Vec::new();
-    let mut stack = vec![PathBuf::from(&path)];
-    let cap = 20000usize;
-    while let Some(dir) = stack.pop() {
-        if out.len() >= cap {
-            break;
-        }
-        let rd = match fs::read_dir(&dir) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        for ent in rd.flatten() {
-            let p = ent.path();
-            let name = ent.file_name().to_string_lossy().to_string();
-            let md = match ent.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            if md.is_dir() {
-                // Don't recurse into hidden dirs or node_modules (heavy/irrelevant).
-                if name.starts_with('.') || name == "node_modules" {
-                    continue;
-                }
-                stack.push(p);
-            } else {
-                // Include files even if hidden (so junk like .DS_Store is found),
-                // but skip nothing here — the frontend categorizes.
-                let mtime = md
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_secs() as i64)
-                    .unwrap_or(0);
-                out.push(FileMeta {
-                    path: p.to_string_lossy().to_string(),
-                    name,
-                    size: md.len(),
-                    mtime,
-                });
-                if out.len() >= cap {
-                    break;
-                }
-            }
-        }
-    }
-    Ok(out)
+fn scan_files_deep(path: String) -> cleaner::ScanResult {
+    cleaner::scan(&path, cleaner::SCAN_CAP)
 }
 
-/// Fast content fingerprint (size + first/last 64KB) to confirm duplicates
-/// without reading whole large files.
+/// Byte-for-byte duplicate detection over the scanned files (size → partial
+/// fingerprint → full compare, hard links excluded). files[0] of each group is
+/// the suggested copy to keep.
 #[tauri::command(async)]
-fn file_hash(path: String) -> Result<String, String> {
-    use std::hash::{Hash, Hasher};
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = fs::File::open(&path).map_err(|e| e.to_string())?;
-    let len = f.metadata().map_err(|e| e.to_string())?.len();
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    len.hash(&mut hasher);
-    let mut buf = vec![0u8; 65536];
-    let n = f.read(&mut buf).unwrap_or(0);
-    buf[..n].hash(&mut hasher);
-    if len > 131072 {
-        let _ = f.seek(SeekFrom::End(-65536));
-        let n2 = f.read(&mut buf).unwrap_or(0);
-        buf[..n2].hash(&mut hasher);
-    }
-    Ok(format!("{:016x}", hasher.finish()))
+fn find_duplicates(files: Vec<cleaner::FileMeta>) -> cleaner::DupeReport {
+    cleaner::find_duplicates(files)
 }
 
 /// Move files to the OS Trash (recoverable — never a hard delete).
@@ -2254,101 +2198,63 @@ fn propose_folder_sort(folder: String, state: State<AppState>) -> Vec<SortPropos
     items
 }
 
-#[derive(serde::Deserialize)]
-struct MovePlan {
-    from: String,
-    to: String,
-}
-
-#[derive(Serialize, serde::Deserialize)]
-struct MoveDone {
-    from: String,
-    to: String,
-}
-
-/// Apply a sort plan: move each file to `<folder>/<Topic>/<name>`. Never
-/// overwrites (adds " (2)" on collision), creates topic folders as needed,
-/// writes an undo log to disk. Returns the moves actually performed. Only files
-/// in the plan are touched. `folder` bounds the operation (paths must be inside).
+/// Rule-based sort proposal (no AI): files directly inside `folder`, grouped
+/// by file type (`mode`="type") or by modified year-month (`mode`="date").
+/// Works on every file type, instantly, without indexing. Touches nothing.
 #[tauri::command(async)]
-fn apply_folder_sort(folder: String, plan: Vec<MovePlan>) -> Result<Vec<MoveDone>, String> {
-    use std::path::{Path, PathBuf};
-    let root = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
-    let mut done: Vec<MoveDone> = Vec::new();
-    for m in &plan {
-        // Safety: source and destination must be inside the chosen folder.
-        let from = Path::new(&m.from);
-        let to = Path::new(&m.to);
-        let from_ok = from.canonicalize().map(|p| p.starts_with(&root)).unwrap_or(false);
-        let to_inside = to.starts_with(&root);
-        if !from_ok || !to_inside {
-            continue; // skip anything outside the scope
-        }
-        if let Some(parent) = to.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        // Avoid overwrite.
-        let mut dest = PathBuf::from(&m.to);
-        if dest.exists() {
-            let parent = dest.parent().unwrap().to_path_buf();
-            let stem = dest
-                .file_stem()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let ext = dest
-                .extension()
-                .map(|e| format!(".{}", e.to_string_lossy()))
-                .unwrap_or_default();
-            let mut i = 2;
-            loop {
-                let cand = parent.join(format!("{} ({}){}", stem, i, ext));
-                if !cand.exists() {
-                    dest = cand;
-                    break;
-                }
-                i += 1;
-            }
-        }
-        if std::fs::rename(&m.from, &dest).is_ok() {
-            done.push(MoveDone { from: m.from.clone(), to: dest.to_string_lossy().to_string() });
-        }
-    }
-    // Write undo log inside the folder.
-    let log_path = root.join(".asoka-sort-undo.json");
-    if let Ok(json) = serde_json::to_string(&done) {
-        let _ = std::fs::write(&log_path, json);
-    }
-    Ok(done)
+fn propose_rule_sort(folder: String, mode: String) -> Vec<cleaner::RuleSortItem> {
+    cleaner::propose_rule_sort(&folder, &mode)
 }
 
-/// Undo the last sort in `folder` using its undo log — moves every file back to
-/// its original path. Removes the log afterwards. Returns how many were restored.
+/// Apply a sort plan: move each file to `<folder>/<topic>/<name>`. The
+/// destination is computed in Rust (never trusted from the UI); sources must be
+/// files inside `folder`; never overwrites; the batch is appended to the undo
+/// log. Index paths are updated so moved files are not re-indexed.
 #[tauri::command(async)]
-fn undo_folder_sort(folder: String) -> Result<usize, String> {
-    use std::path::Path;
-    let root = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
-    let log_path = root.join(".asoka-sort-undo.json");
-    let data = std::fs::read_to_string(&log_path).map_err(|_| "Không tìm thấy nhật ký hoàn tác".to_string())?;
-    let moves: Vec<MoveDone> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    let mut n = 0;
-    for m in moves.iter().rev() {
-        if let Some(parent) = Path::new(&m.from).parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if std::fs::rename(&m.to, &m.from).is_ok() {
-            n += 1;
-        }
-    }
-    let _ = std::fs::remove_file(&log_path);
-    Ok(n)
+fn apply_folder_sort(folder: String, plan: Vec<cleaner::MovePlan>, state: State<AppState>) -> Result<cleaner::ApplyReport, String> {
+    let rep = cleaner::apply_sort(&folder, &plan)?;
+    relink_moved(&state, rep.done.iter().map(|m| (m.from.as_str(), m.to.as_str())));
+    Ok(rep)
 }
 
-/// Whether a folder has a pending sort-undo log (so the UI can offer Undo).
+/// Undo every logged sort in `folder` (newest first). Entries that cannot be
+/// restored safely stay in the log so the user can retry.
+#[tauri::command(async)]
+fn undo_folder_sort(folder: String, state: State<AppState>) -> Result<cleaner::UndoReport, String> {
+    // Snapshot the log before undo so the index can follow the files back.
+    let before: Vec<cleaner::MoveDone> = std::fs::canonicalize(&folder)
+        .ok()
+        .and_then(|r| std::fs::read_to_string(r.join(cleaner::UNDO_FILE)).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let rep = cleaner::undo_sort(&folder)?;
+    relink_moved(
+        &state,
+        before
+            .iter()
+            .filter(|m| Path::new(&m.from).exists() && !Path::new(&m.to).exists())
+            .map(|m| (m.to.as_str(), m.from.as_str())),
+    );
+    Ok(rep)
+}
+
+/// Keep the Global Index pointing at files the sort moved (best-effort).
+fn relink_moved<'a>(state: &State<AppState>, moves: impl Iterator<Item = (&'a str, &'a str)>) {
+    let guard = match state.db.lock() {
+        Ok(g) => g,
+        Err(_) => return,
+    };
+    if let Some(db) = guard.as_ref() {
+        for (from, to) in moves {
+            let _ = store::relink_document_path(db, from, to);
+        }
+    }
+}
+
+/// Whether a folder has a pending sort to undo (so the UI can offer Undo).
 #[tauri::command(async)]
 fn has_sort_undo(folder: String) -> bool {
-    std::fs::canonicalize(&folder)
-        .map(|r| r.join(".asoka-sort-undo.json").exists())
-        .unwrap_or(false)
+    cleaner::has_undo(&folder)
 }
 
 /// Best-effort available RAM in MB (free + inactive pages), for the background
@@ -3059,11 +2965,12 @@ pub fn run() {
             apply_folder_sort,
             undo_folder_sort,
             has_sort_undo,
+            propose_rule_sort,
             delete_index,
             list_dir,
             browse_roots,
             scan_files_deep,
-            file_hash,
+            find_duplicates,
             move_to_trash,
             spotlight_search,
             check_disk_access,

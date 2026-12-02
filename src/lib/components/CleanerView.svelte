@@ -2,7 +2,7 @@
   import {
     pickFolder,
     scanFilesDeep,
-    fileHash,
+    findDuplicates,
     moveToTrash,
     revealInFileManager,
     osPlatform,
@@ -31,11 +31,15 @@
 
   let folder = $state<string | null>(null);
   let files = $state<FileMeta[]>([]);
+  let emptyDirs = $state<string[]>([]);
+  let truncated = $state(false);
+  let skippedProtected = $state(0);
   let scanning = $state(false);
   let analyzing = $state(false);
-  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types">("suggest");
+  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types" | "empty">("suggest");
   let selected = $state<Record<string, boolean>>({});
   let dupeGroups = $state<{ key: string; files: FileMeta[] }[]>([]);
+  let dupeError = $state("");
   let previewPath = $state<string | null>(null);
 
   const bigFiles = $derived([...files].filter((f) => f.size >= BIG).sort((a, b) => b.size - a.size));
@@ -53,7 +57,10 @@
   );
   const dupeCount = $derived(dupeGroups.reduce((s, g) => s + g.files.length - 1, 0));
   const selectedPaths = $derived(Object.keys(selected).filter((p) => selected[p]));
-  const selectedSize = $derived(selectedPaths.reduce((s, p) => s + (files.find((f) => f.path === p)?.size ?? 0), 0));
+  // O(1) size lookup (files can be tens of thousands; find() per row was O(n·m)).
+  const sizeByPath = $derived(new Map(files.map((f) => [f.path, f.size])));
+  const selectedSize = $derived(selectedPaths.reduce((s, p) => s + (sizeByPath.get(p) ?? 0), 0));
+  const folderName = $derived(folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : "");
 
   async function chooseFolder() {
     const path = await pickFolder();
@@ -62,36 +69,39 @@
     scanning = true;
     selected = {};
     dupeGroups = [];
+    dupeError = "";
+    trashMsg = "";
     view = "suggest";
     try {
-      files = await scanFilesDeep(path);
+      const r = await scanFilesDeep(path);
+      files = r.files;
+      emptyDirs = r.empty_dirs;
+      truncated = r.truncated;
+      skippedProtected = r.skipped_protected;
+    } catch (e) {
+      files = [];
+      emptyDirs = [];
+      trashMsg = tr("cl.trashError", { err: String(e) });
+      trashFail = true;
+      return;
     } finally {
       scanning = false;
     }
     void analyzeDupes();
   }
 
+  // Duplicates are found in Rust: same size → partial fingerprint → full
+  // byte-for-byte compare (no false positives), hard links excluded, all
+  // candidates checked (the old JS loop stopped at 400 files). files[0] of
+  // each group is the suggested keeper (original name, not in Downloads, oldest).
   async function analyzeDupes() {
     analyzing = true;
     try {
-      const bySize = new Map<number, FileMeta[]>();
-      for (const f of files) {
-        if (f.size === 0) continue;
-        (bySize.get(f.size) ?? bySize.set(f.size, []).get(f.size)!).push(f);
-      }
-      const candidates: FileMeta[] = [];
-      for (const g of bySize.values()) if (g.length > 1) candidates.push(...g);
-      candidates.sort((a, b) => b.size - a.size);
-      const byHash = new Map<string, FileMeta[]>();
-      for (const f of candidates.slice(0, 400)) {
-        let h: string;
-        try { h = `${f.size}-${await fileHash(f.path)}`; } catch { continue; }
-        (byHash.get(h) ?? byHash.set(h, []).get(h)!).push(f);
-      }
-      const groups: { key: string; files: FileMeta[] }[] = [];
-      for (const [key, g] of byHash) if (g.length > 1) groups.push({ key, files: g });
-      groups.sort((a, b) => b.files[0].size - a.files[0].size);
-      dupeGroups = groups;
+      const rep = await findDuplicates(files);
+      dupeGroups = rep.groups.map((g) => ({ key: `${g.size}:${g.files[0].path}`, files: g.files }));
+    } catch (e) {
+      dupeGroups = [];
+      dupeError = String(e);
     } finally {
       analyzing = false;
     }
@@ -115,6 +125,12 @@
     view = "junk";
   }
   function goTypes() { selected = {}; view = "types"; }
+  function goEmpty() {
+    const presel: Record<string, boolean> = {};
+    for (const d of emptyDirs) presel[d] = true;
+    selected = presel;
+    view = "empty";
+  }
 
   // Group files by kind for the "by type" view.
   function kindOf(name: string): string {
@@ -152,30 +168,55 @@
   }
 
   let trashMsg = $state("");
+  let trashFail = $state(false);
+  const fdaHint = $derived(isMac && trashFail && /Full Disk|Operation not permitted|denied/i.test(trashMsg));
+
+  /** Duplicate groups where the user ticked EVERY copy — trashing would lose the file. */
+  function groupsFullySelected(sel: Set<string>) {
+    return dupeGroups.filter((g) => g.files.every((f) => sel.has(f.path)));
+  }
+
   async function trashSelected() {
     const paths = selectedPaths;
     if (!paths.length) return;
+    const sel = new Set(paths);
+    const lost = groupsFullySelected(sel);
+    if (lost.length > 0) {
+      trashFail = true;
+      trashMsg = tr("cl.keepOneGuard", { n: lost.length, name: lost[0].files[0].name });
+      return;
+    }
     if (!confirm(tr("cl.trashConfirm", { n: paths.length, size: formatBytes(selectedSize) }))) return;
     trashMsg = "";
+    trashFail = false;
     let result: { moved: string[]; failed: { path: string; error: string }[] };
     try {
       result = await moveToTrash(paths);
     } catch (e) {
+      trashFail = true;
       trashMsg = tr("cl.trashError", { err: String(e) });
       return;
     }
-    // Only remove files that ACTUALLY reached the trash.
+    // Only remove items that ACTUALLY reached the trash.
     const gone = new Set(result.moved);
-    files = files.filter((f) => !gone.has(f.path));
+    // Trashed empty folders may still hold .DS_Store-style junk listed in `files`.
+    const movedDirs = result.moved.filter((d) => emptyDirs.includes(d));
+    const isGone = (p: string) =>
+      gone.has(p) || (movedDirs.length > 0 && movedDirs.some((d) => p.startsWith(d + "/") || p.startsWith(d + "\\")));
+    files = files.filter((f) => !isGone(f.path));
+    emptyDirs = emptyDirs.filter((d) => !gone.has(d));
     dupeGroups = dupeGroups.map((g) => ({ ...g, files: g.files.filter((f) => !gone.has(f.path)) })).filter((g) => g.files.length > 1);
     selected = {};
     if (result.failed.length > 0) {
       // Surface why (commonly macOS Full Disk Access not granted).
+      trashFail = true;
       trashMsg = tr("cl.trashFailed", { n: result.failed.length, err: result.failed[0].error });
     } else {
+      trashFail = false;
       trashMsg = tr("cl.trashOk", { n: result.moved.length });
     }
     if (view === "dupes" && dupeGroups.length === 0) view = "suggest";
+    if (view === "empty" && emptyDirs.length === 0) view = "suggest";
   }
 </script>
 
@@ -195,8 +236,10 @@
       <div class="empty"><p>{$t("cl.pickToStart")}</p></div>
     {:else if view === "suggest"}
       <p class="summary" title={folder}>
-        {$t("cl.summary", { count: files.length, size: formatBytes(files.reduce((s, f) => s + f.size, 0)), folder: folder.split("/").pop() ?? "" })}
+        {$t("cl.summary", { count: files.length, size: formatBytes(files.reduce((s, f) => s + f.size, 0)), folder: folderName })}
       </p>
+      {#if truncated}<p class="notice">{$t("cl.truncated", { n: files.length })}</p>{/if}
+      {#if skippedProtected > 0}<p class="notice soft">{$t("cl.protected", { n: skippedProtected })}</p>{/if}
 
       <div class="cards">
         <div class="scard">
@@ -205,8 +248,10 @@
             <p class="sc-title">{$t("cl.dupTitle")}</p>
             {#if analyzing}
               <p class="sc-meta">{$t("cl.analyzing")}</p>
+            {:else if dupeError}
+              <p class="sc-meta">{$t("cl.trashError", { err: dupeError })}</p>
             {:else if dupeGroups.length}
-              <p class="sc-meta">{$t("cl.dupMeta", { n: dupeCount, size: formatBytes(dupeReclaim) })}</p>
+              <p class="sc-meta">{$t("cl.dupMeta", { n: dupeCount, size: formatBytes(dupeReclaim) })} · {$t("cl.dupVerified")}</p>
             {:else}
               <p class="sc-meta">{$t("cl.noDup")}</p>
             {/if}
@@ -261,6 +306,19 @@
           </div>
           <button class="sc-btn" onclick={goTypes} disabled={files.length === 0}>{$t("cl.view")}</button>
         </div>
+
+        <div class="scard">
+          <div class="sc-ic empty"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+          <div class="sc-body">
+            <p class="sc-title">{$t("cl.emptyTitle")}</p>
+            {#if emptyDirs.length}
+              <p class="sc-meta">{$t("cl.emptyMeta", { n: emptyDirs.length })}</p>
+            {:else}
+              <p class="sc-meta">{$t("cl.noEmpty")}</p>
+            {/if}
+          </div>
+          <button class="sc-btn" onclick={goEmpty} disabled={emptyDirs.length === 0}>{$t("cl.review")}</button>
+        </div>
       </div>
     {:else}
       <button class="back" onclick={() => { view = "suggest"; selected = {}; previewPath = null; }}>{$t("cl.back")}</button>
@@ -286,6 +344,16 @@
                 <button class="pv-open" onclick={() => revealInFileManager(f.path)}>{$t("pv.reveal")}</button>
               </div>
             {/if}
+          {/each}
+        {:else if view === "empty"}
+          {#each emptyDirs as d (d)}
+            <div class="row" class:sel={selected[d]}>
+              <input type="checkbox" checked={!!selected[d]} onchange={() => toggle(d)} />
+              <button class="rowname" onclick={() => revealInFileManager(d)} title={$t("pv.reveal")}>
+                <span class="nm">📁 {d.split(/[\\/]/).filter(Boolean).pop()}</span>
+                <span class="pth">{d}</span>
+              </button>
+            </div>
           {/each}
         {:else if view === "types"}
           {#each typeGroups as [kind, g] (kind)}
@@ -351,9 +419,9 @@
     {/if}
 
     {#if trashMsg}
-      <div class="trashmsg" class:fail={trashMsg.includes("không") || trashMsg.includes("failed") || trashMsg.includes("lỗi")}>
+      <div class="trashmsg" class:fail={trashFail}>
         {trashMsg}
-        {#if isMac && (trashMsg.includes("Full Disk") || trashMsg.includes("Operation not permitted") || trashMsg.includes("denied"))}
+        {#if fdaHint}
           <button class="fda-link" onclick={openFDA}>{$t("cl.openFDA")}</button>
         {/if}
       </div>
@@ -372,6 +440,9 @@
   .sc-ic.junk { color: #b8863b; }
   .sc-ic.old { color: #7c6fb0; }
   .sc-ic.types { color: #4a90a4; }
+  .sc-ic.empty { color: #8a8f98; }
+  .notice { margin: -8px 0 12px; font-size: 12px; color: #b06a2c; }
+  .notice.soft { color: var(--ink-faint); }
   .type-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--surface); border: none; border-bottom: 1px solid var(--line); cursor: pointer; text-align: left; }
   .type-head:hover { background: var(--panel); }
   .chev { font-size: 11px; color: var(--ink-faint); transition: transform 0.15s; display: inline-block; }

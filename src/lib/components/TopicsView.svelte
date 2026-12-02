@@ -3,13 +3,14 @@
   import {
     pickFolder,
     proposeFolderSort,
+    proposeRuleSort,
     applyFolderSort,
     undoFolderSort,
     hasSortUndo,
     indexProgress,
   } from "../bridge";
   import { onMount, onDestroy } from "svelte";
-  import { sortBoxes, newBoxId, patchBox, type SortBox } from "../stores/topicsort";
+  import { sortBoxes, newBoxId, patchBox, type SortBox, type SortMode } from "../stores/topicsort";
 
   // Indexing progress banner — sorting is only complete once files are indexed.
   let pending = $state(0);
@@ -38,20 +39,32 @@
     const undo = await hasSortUndo(folder);
     sortBoxes.update((boxes) => [
       ...boxes,
-      { id, folder, proposal: [], proposing: false, applying: false, canUndo: undo, msg: "" },
+      { id, folder, mode: "ai", proposal: [], proposing: false, applying: false, canUndo: undo, msg: "" },
     ]);
-    void analyze(id, folder);
+    void analyze(id, folder, "ai");
   }
 
   function removeBox(id: number) {
     sortBoxes.update((boxes) => boxes.filter((b) => b.id !== id));
   }
 
-  async function analyze(id: number, folder: string) {
-    patchBox(id, { proposing: true, msg: "", proposal: [] });
+  async function analyze(id: number, folder: string, mode: SortMode) {
+    patchBox(id, { proposing: true, msg: "", proposal: [], mode });
     try {
-      const items = await proposeFolderSort(folder);
-      patchBox(id, { proposal: items, msg: items.length === 0 ? tr("topics.sortEmpty") : "" });
+      let items = mode === "ai" ? await proposeFolderSort(folder) : await proposeRuleSort(folder, mode);
+      let msg = "";
+      if (items.length === 0 && mode === "ai") {
+        // No content-indexed docs here yet: fall back to the instant, AI-free
+        // sort by file type so the folder can still be tidied right now.
+        items = await proposeRuleSort(folder, "type");
+        patchBox(id, { mode: "type" });
+        msg = items.length ? tr("topics.aiFallback") : tr("topics.sortEmpty");
+      } else if (items.length === 0) {
+        msg = tr("topics.ruleEmpty");
+      }
+      patchBox(id, { proposal: items, msg });
+    } catch (e) {
+      patchBox(id, { msg: tr("topics.error", { err: String(e) }) });
     } finally {
       patchBox(id, { proposing: false });
     }
@@ -61,12 +74,15 @@
     if (box.proposal.length === 0) return;
     patchBox(box.id, { applying: true, msg: "" });
     try {
-      const plan = box.proposal.map((it) => ({
-        from: it.path,
-        to: `${box.folder}/${it.topic}/${it.name}`,
-      }));
-      const done = await applyFolderSort(box.folder, plan);
-      patchBox(box.id, { msg: tr("topics.sortDone", { n: done.length }), proposal: [], canUndo: true });
+      // Backend computes `<folder>/<topic>/<name>` itself and validates scope.
+      const plan = box.proposal.map((it) => ({ from: it.path, topic: it.topic }));
+      const rep = await applyFolderSort(box.folder, plan);
+      const msg = rep.skipped.length
+        ? tr("topics.sortDonePartial", { n: rep.done.length, k: rep.skipped.length })
+        : tr("topics.sortDone", { n: rep.done.length });
+      patchBox(box.id, { msg, proposal: [], canUndo: await hasSortUndo(box.folder) });
+    } catch (e) {
+      patchBox(box.id, { msg: tr("topics.error", { err: String(e) }) });
     } finally {
       patchBox(box.id, { applying: false });
     }
@@ -75,12 +91,19 @@
   async function undoSort(box: SortBox) {
     patchBox(box.id, { applying: true });
     try {
-      const n = await undoFolderSort(box.folder);
-      patchBox(box.id, { msg: tr("topics.undoDone", { n }), canUndo: false });
+      const r = await undoFolderSort(box.folder);
+      const msg = r.remaining
+        ? tr("topics.undoPartial", { n: r.restored, k: r.remaining })
+        : tr("topics.undoDone", { n: r.restored });
+      patchBox(box.id, { msg, canUndo: r.remaining > 0 });
+    } catch (e) {
+      patchBox(box.id, { msg: tr("topics.error", { err: String(e) }), canUndo: await hasSortUndo(box.folder) });
     } finally {
       patchBox(box.id, { applying: false });
     }
   }
+
+  const MODES: SortMode[] = ["ai", "type", "date"];
 
   // Group a box's proposal by topic for preview.
   function groupByTopic(items: SortBox["proposal"]) {
@@ -123,13 +146,26 @@
         <div class="box-actions">
           <button
             class="mini"
-            onclick={() => analyze(box.id, box.folder)}
+            onclick={() => analyze(box.id, box.folder, box.mode)}
             disabled={box.proposing || box.applying}
           >
             {box.proposing ? $t("topics.working") : $t("topics.reanalyze")}
           </button>
           <button class="mini-x" title={$t("topics.removeBox")} onclick={() => removeBox(box.id)}>✕</button>
         </div>
+      </div>
+
+      <div class="modes" role="radiogroup" aria-label={$t("topics.modeLabel")}>
+        {#each MODES as m (m)}
+          <button
+            class="mode"
+            class:on={box.mode === m}
+            role="radio"
+            aria-checked={box.mode === m}
+            disabled={box.proposing || box.applying}
+            onclick={() => analyze(box.id, box.folder, m)}
+          >{$t("topics.mode_" + m)}</button>
+        {/each}
       </div>
 
       {#if box.msg}<p class="sortmsg">{box.msg}</p>{/if}
@@ -143,7 +179,7 @@
             <div class="pv-group">
               <div class="pv-head">📂 {topic} <span class="cnt">{items.length}</span></div>
               <ul class="files">
-                {#each items as it (it.doc_id)}
+                {#each items as it (it.path)}
                   <li class="pv-file" title={it.path}>{it.name}</li>
                 {/each}
               </ul>
@@ -203,5 +239,9 @@
   .apply { height: 34px; padding: 0 18px; background: #c0392b; color: #fff; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
   .apply:disabled { opacity: 0.55; cursor: default; }
   .undo { height: 34px; padding: 0 14px; background: none; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; color: var(--ink-soft); cursor: pointer; }
+  .modes { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  .mode { height: 26px; padding: 0 10px; border: none; background: none; border-radius: 6px; font-size: 12px; color: var(--ink-soft); cursor: pointer; }
+  .mode.on { background: var(--accent); color: #fff; font-weight: 600; }
+  .mode:disabled { opacity: 0.55; cursor: default; }
   .apply-warn { font-size: 11.5px; color: var(--ink-faint); }
 </style>

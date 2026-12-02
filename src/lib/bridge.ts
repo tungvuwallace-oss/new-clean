@@ -444,17 +444,37 @@ export async function proposeFolderSort(folder: string): Promise<SortProposalIte
   }
 }
 
-/** Apply a sort plan (moves real files, writes undo log). */
-export async function applyFolderSort(
-  folder: string,
-  plan: { from: string; to: string }[],
-): Promise<{ from: string; to: string }[]> {
-  return await invoke<{ from: string; to: string }[]>("apply_folder_sort", { folder, plan });
+/** Rule-based sort proposal (no AI, any file type): files directly inside
+ *  `folder`, grouped by type or by modified year-month. Touches nothing. */
+export async function proposeRuleSort(folder: string, mode: "type" | "date"): Promise<SortProposalItem[]> {
+  try {
+    const items = await invoke<{ name: string; path: string; topic: string }[]>("propose_rule_sort", { folder, mode });
+    return items.map((it) => ({ doc_id: 0, ...it }));
+  } catch (e) {
+    if (import.meta.env.DEV)
+      return [
+        { doc_id: 0, name: "report.pdf", path: `${folder}/report.pdf`, topic: mode === "type" ? "Tai lieu" : "2025-03" },
+        { doc_id: 0, name: "IMG_0281.JPG", path: `${folder}/IMG_0281.JPG`, topic: mode === "type" ? "Hinh anh" : "2024-11" },
+      ];
+    throw e;
+  }
 }
 
-/** Undo the last sort in a folder. */
-export async function undoFolderSort(folder: string): Promise<number> {
-  return await invoke<number>("undo_folder_sort", { folder });
+export interface ApplySortReport {
+  done: { from: string; to: string }[];
+  /** Files refused (outside folder, unsafe name, missing, or move failed). */
+  skipped: string[];
+}
+
+/** Apply a sort plan (moves real files, appends to the undo log). The
+ *  destination `<folder>/<topic>/<name>` is computed by the backend. */
+export async function applyFolderSort(folder: string, plan: { from: string; topic: string }[]): Promise<ApplySortReport> {
+  return await invoke<ApplySortReport>("apply_folder_sort", { folder, plan });
+}
+
+/** Undo all logged sorts in a folder. `remaining` = entries kept for retry. */
+export async function undoFolderSort(folder: string): Promise<{ restored: number; remaining: number }> {
+  return await invoke<{ restored: number; remaining: number }>("undo_folder_sort", { folder });
 }
 
 /** Whether a folder has a pending sort to undo. */
@@ -707,31 +727,63 @@ export interface FileMeta {
   mtime?: number;
 }
 
-/** Recursively scan a folder for files (metadata only). */
-export async function scanFilesDeep(path: string): Promise<FileMeta[]> {
+export interface ScanResult {
+  files: FileMeta[];
+  /** Folders with nothing inside (or only .DS_Store-style junk). */
+  empty_dirs: string[];
+  /** True when the scan hit its file cap — results are partial. */
+  truncated: boolean;
+  /** App-managed folders (Library, *.photoslibrary, *.app…) deliberately skipped. */
+  skipped_protected: number;
+}
+
+/** Recursively scan a folder for files (metadata only, never follows symlinks). */
+export async function scanFilesDeep(path: string): Promise<ScanResult> {
   try {
-    return await invoke<FileMeta[]>("scan_files_deep", { path });
+    return await invoke<ScanResult>("scan_files_deep", { path });
   } catch (e) {
     if (import.meta.env.DEV)
-      return [
-        { path: `${path}/video-2024.mov`, name: "video-2024.mov", size: 1_540_000_000 },
-        { path: `${path}/backup.zip`, name: "backup.zip", size: 890_000_000 },
-        { path: `${path}/dataset.csv`, name: "dataset.csv", size: 220_000_000 },
-        { path: `${path}/photos/IMG_0281.JPG`, name: "IMG_0281.JPG", size: 2_100_000 },
-        { path: `${path}/photos/IMG_0281 copy.JPG`, name: "IMG_0281 copy.JPG", size: 2_100_000 },
-        { path: `${path}/report.pdf`, name: "report.pdf", size: 350_000 },
-        { path: `${path}/report (1).pdf`, name: "report (1).pdf", size: 350_000 },
-      ];
+      return {
+        files: [
+          { path: `${path}/video-2024.mov`, name: "video-2024.mov", size: 1_540_000_000, mtime: 1_600_000_000 },
+          { path: `${path}/backup.zip`, name: "backup.zip", size: 890_000_000 },
+          { path: `${path}/dataset.csv`, name: "dataset.csv", size: 220_000_000 },
+          { path: `${path}/photos/IMG_0281.JPG`, name: "IMG_0281.JPG", size: 2_100_000 },
+          { path: `${path}/photos/IMG_0281 copy.JPG`, name: "IMG_0281 copy.JPG", size: 2_100_000 },
+          { path: `${path}/report.pdf`, name: "report.pdf", size: 350_000 },
+          { path: `${path}/report (1).pdf`, name: "report (1).pdf", size: 350_000 },
+          { path: `${path}/.DS_Store`, name: ".DS_Store", size: 6_148 },
+        ],
+        empty_dirs: [`${path}/old-empty`],
+        truncated: false,
+        skipped_protected: 1,
+      };
     throw e;
   }
 }
 
-/** Fast content fingerprint to confirm duplicates. */
-export async function fileHash(path: string): Promise<string> {
+export interface DupeGroup {
+  size: number;
+  /** Byte-identical files; files[0] is the suggested copy to keep. */
+  files: FileMeta[];
+}
+
+/** Byte-for-byte duplicate detection (runs entirely in Rust). */
+export async function findDuplicates(files: FileMeta[]): Promise<{ groups: DupeGroup[]; checked: number }> {
   try {
-    return await invoke<string>("file_hash", { path });
+    return await invoke<{ groups: DupeGroup[]; checked: number }>("find_duplicates", {
+      files: files.map((f) => ({ path: f.path, name: f.name, size: f.size, mtime: f.mtime ?? 0 })),
+    });
   } catch (e) {
-    if (import.meta.env.DEV) return path.replace(/ copy| \(1\)/g, ""); // dupes share a hash
+    if (import.meta.env.DEV) {
+      const m = new Map<string, FileMeta[]>();
+      for (const f of files) {
+        const k = `${f.size}-${f.name.replace(/ copy| \(1\)/g, "")}`;
+        m.set(k, [...(m.get(k) ?? []), f]);
+      }
+      const groups = [...m.values()].filter((g) => g.length > 1).map((g) => ({ size: g[0].size, files: g }));
+      return { groups, checked: groups.reduce((s, g) => s + g.files.length, 0) };
+    }
     throw e;
   }
 }

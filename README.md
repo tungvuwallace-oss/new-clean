@@ -1070,3 +1070,18 @@ npm run tauri icon src-tauri/icons/source.png
 > Asoka-macOS-apple-silicon + Asoka-macOS-intel. HUONG-DAN-CAI-DAT.md thêm mục "Chọn đúng bản cho
 > máy" hướng dẫn xem Chip qua About This Mac. Verify: YAML hợp lệ, bash -n OK. Chưa build thật
 > (cần chạy qua GitHub Actions để xác nhận).
+
+> **Tối ưu Dọn dẹp + Sắp xếp (cleaner.rs) + đánh giá AI local.** Logic chuyển sang module Rust
+> thuần `cleaner.rs` (không phụ thuộc Tauri, có 8 unit test). Dọn dẹp: trùng lặp xác nhận TỪNG
+> BYTE (trước chỉ băm 64KB đầu/cuối → báo nhầm file cùng cỡ khác phần giữa) + chạy hết ứng viên
+> trong Rust đa luồng (trước dừng ở 400 file, mỗi file 1 IPC); bỏ hard link; gợi ý bản giữ lại
+> (tên gốc, ngoài Downloads, cũ nhất); chặn tick hết mọi bản của 1 nhóm; không vào Library/AppData/
+> *.photoslibrary/*.app (tránh làm hỏng thư viện Ảnh); không theo symlink (hết lặp vô hạn); thêm
+> "Thư mục rỗng", cảnh báo quét dở (trần 50k file) và thư mục được bảo vệ. Sắp xếp: thêm chế độ
+> KHÔNG CẦN AI "Theo loại file"/"Theo tháng" cho mọi loại file, tự chuyển sang khi thư mục chưa
+> index; đường đích do backend tính + làm sạch tên; SỬA Windows (canonicalize `\\?\` làm sắp xếp
+> không chạy); nhật ký hoàn tác cộng dồn, hoàn tác không ghi đè & giữ mục thất bại để thử lại, xoá
+> thư mục con rỗng; index cập nhật đường dẫn file đã di chuyển (không index lại). Lệnh mới:
+> find_duplicates, propose_rule_sort; bỏ file_hash. Đánh giá & lộ trình tách module AI:
+> DANH-GIA-AI-LOCAL.md. Verify: cargo test (cleaner) 8/8, cargo check toàn crate, svelte-check,
+> vite build.
