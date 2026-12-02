@@ -1,6 +1,7 @@
 <script lang="ts">
   import { section, type Section } from "../stores/ui";
   import { t } from "../i18n";
+  import { appMode } from "../stores/settings";
 
   const items: { id: Section; key: string; icon: "grid" | "tree" | "clean" | "gear" }[] = [
     { id: "notebooks", key: "nav.sessions", icon: "grid" },
@@ -11,7 +12,7 @@
 </script>
 
 <nav class="rail" aria-label="Menu">
-  {#each items as it (it.id)}
+  {#each items.filter((it) => $appMode === "full" || it.id !== "notebooks") as it (it.id)}
     <button class="item" class:on={$section === it.id} onclick={() => section.set(it.id)}>
       <span class="ic" aria-hidden="true">
         {#if it.icon === "grid"}

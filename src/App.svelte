@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { initSession } from "./lib/stores/session";
-  import { initSettings } from "./lib/stores/settings";
+  import { initSettings, appMode, applyAppMode } from "./lib/stores/settings";
+  import { get } from "svelte/store";
   import { initLocale } from "./lib/i18n";
   import { refreshCapability } from "./lib/stores/capability";
   import { section, route } from "./lib/stores/ui";
@@ -18,28 +19,26 @@
   import TopicsView from "./lib/components/TopicsView.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
   import { showOnboarding } from "./lib/stores/onboarding";
-  import { isOnboarded, startOllamaRuntime } from "./lib/bridge";
+  import { isOnboarded } from "./lib/bridge";
 
   onMount(() => {
     void initSession();
-    void initSettings();
     void initLocale();
     void refreshCapability();
-    // If Asoka has already set up its managed Ollama runtime, make sure it's
-    // running (starts it headless in the background). The user never sees this.
-    void startOllamaRuntime().then((started) => {
-      if (started) void import("./lib/stores/settings").then((m) => m.refreshOllama?.());
-    });
-    // First-run onboarding: show the wizard if it hasn't been completed. The
-    // background worker still starts either way; onboarding just guides the
-    // user to pick folders + fill their profile.
+    // First-run onboarding: show the wizard if it hasn't been completed
+    // (the user picks Full vs Lite there).
     void isOnboarded().then((done) => {
       if (!done) showOnboarding.set(true);
     });
-    void import("./lib/stores/watch").then((m) => {
-      m.startWorker(); // process any already-discovered files right away
-      void m.runScan(); // scan for new files in parallel
-      m.startReconcile(); // periodic re-scan: new files + deletions → missing
+    // Mode decides what runs in the background: Full starts the indexer,
+    // reconcile loop and the managed Ollama runtime; Lite starts nothing.
+    void initSettings().then(() => {
+      const mode = get(appMode);
+      if (mode === "lite") {
+        section.set("cleaner");
+        return;
+      }
+      void applyAppMode(mode);
     });
   });
 </script>

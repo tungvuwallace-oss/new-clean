@@ -2,6 +2,8 @@
   import {
     ollama,
     aiEnabled,
+    appMode,
+    setAppMode,
     aiModel,
     refreshOllama,
     setAiEnabled,
@@ -98,6 +100,22 @@
     <PermissionBanner />
 
     <section class="block">
+      <div class="block-head"><h2>{$t("mode.title")}</h2></div>
+      <div class="modes">
+        {#each ["lite", "full"] as m (m)}
+          <label class="mode-opt" class:on={$appMode === m}>
+            <input type="radio" name="appmode" checked={$appMode === m} onchange={() => void setAppMode(m as "lite" | "full")} />
+            <span>
+              <span class="label">{$t("mode." + m)}</span>
+              <span class="sub">{$t("mode." + m + "Desc")}</span>
+            </span>
+          </label>
+        {/each}
+      </div>
+    </section>
+
+    {#if $appMode === "full"}
+    <section class="block">
       <div class="block-head"><h2>{$t("profile.title")}</h2></div>
       <p class="wsub">{$t("profile.desc")}</p>
 
@@ -178,6 +196,8 @@
       <p class="disclaimer">{$t("set.aiDisclaimer")}</p>
     </section>
 
+    {/if}
+
     <section class="block">
       <div class="block-head">
         <h2>{$t("set.language")}</h2>
@@ -191,6 +211,7 @@
       </label>
     </section>
 
+    {#if $appMode === "full"}
     {#if $cap}
       <section class="block">
         <div class="block-head">
@@ -323,6 +344,7 @@
       </div>
       <p class="disclaimer">{$t("set.ocrDesc")}</p>
     </section>
+    {/if}
   </div>
 </div>
 
@@ -336,7 +358,14 @@
     border: 1px solid var(--line);
     border-radius: var(--radius-lg);
     padding: 20px;
+    margin-bottom: 16px;
   }
+  .modes { display: flex; flex-direction: column; gap: 8px; }
+  .mode-opt { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+  .mode-opt.on { border-color: var(--accent); background: var(--accent-tint); }
+  .mode-opt input { margin-top: 3px; accent-color: var(--accent); }
+  .mode-opt .label { display: block; font-size: 13.5px; font-weight: 620; color: var(--ink); }
+  .mode-opt .sub { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.45; }
   .block-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   h2 { margin: 0; font-size: 15px; font-weight: 640; color: var(--ink); }
   .refresh {

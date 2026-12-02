@@ -11,6 +11,7 @@
   } from "../bridge";
   import { onMount, onDestroy } from "svelte";
   import { sortBoxes, newBoxId, patchBox, type SortBox, type SortMode } from "../stores/topicsort";
+  import { appMode } from "../stores/settings";
 
   // Indexing progress banner — sorting is only complete once files are indexed.
   let pending = $state(0);
@@ -22,6 +23,7 @@
     indexed = p.indexed;
   }
   onMount(() => {
+    if ($appMode === "lite") return; // nothing is indexed in Lite
     void refreshProgress();
     progTimer = setInterval(refreshProgress, 5000);
   });
@@ -35,13 +37,14 @@
     if (!folder) return;
     // Skip if this folder already has a box.
     if ($sortBoxes.some((b) => b.folder === folder)) return;
+    const startMode: SortMode = $appMode === "lite" ? "type" : "ai";
     const id = newBoxId();
     const undo = await hasSortUndo(folder);
     sortBoxes.update((boxes) => [
       ...boxes,
-      { id, folder, mode: "ai", proposal: [], proposing: false, applying: false, canUndo: undo, msg: "" },
+      { id, folder, mode: startMode, proposal: [], proposing: false, applying: false, canUndo: undo, msg: "" },
     ]);
-    void analyze(id, folder, "ai");
+    void analyze(id, folder, startMode);
   }
 
   function removeBox(id: number) {
@@ -103,7 +106,7 @@
     }
   }
 
-  const MODES: SortMode[] = ["ai", "type", "date"];
+  const MODES = $derived<SortMode[]>($appMode === "lite" ? ["type", "date"] : ["ai", "type", "date"]);
 
   // Group a box's proposal by topic for preview.
   function groupByTopic(items: SortBox["proposal"]) {
@@ -125,7 +128,7 @@
     <button class="pick" onclick={addFolder}>{$t("topics.addFolder")}</button>
   </header>
 
-  {#if pending > 0}
+  {#if pending > 0 && $appMode === "full"}
     <div class="idxbanner">
       <span class="idxspin"></span>
       <span>{tr("topics.indexing", { pending, indexed })}</span>

@@ -1085,3 +1085,12 @@ npm run tauri icon src-tauri/icons/source.png
 > find_duplicates, propose_rule_sort; bỏ file_hash. Đánh giá & lộ trình tách module AI:
 > DANH-GIA-AI-LOCAL.md. Verify: cargo test (cleaner) 8/8, cargo check toàn crate, svelte-check,
 > vite build.
+
+> **B1: Chế độ Lite / Full (`appMode`).** Bước chào mừng của onboarding cho chọn "Gọn nhẹ — Dọn
+> dẹp & Sắp xếp" hoặc "Đầy đủ — có trợ lý AI"; đổi lại được ở Cài đặt → Chế độ ứng dụng (lưu
+> settings.json, cài đặt cũ mặc định Full). Lite: ẩn Phiên/Chat khỏi thanh điều hướng, KHÔNG chạy
+> worker index nền/reconcile, KHÔNG khởi động hay dò Ollama (embedder vốn nạp lười nên không tốn
+> RAM), Chủ đề chỉ còn "Theo loại file"/"Theo tháng", Cài đặt ẩn hồ sơ/AI/thư mục theo dõi/dữ liệu
+> index/năng lực máy/OCR. Đổi chế độ có hiệu lực ngay (dừng/khởi động dịch vụ). Sửa luôn khoảng cách
+> giữa các khối trong Cài đặt (trước dính sát nhau). Verify: svelte-check, vite build, chạy thử
+> trên trình duyệt bằng Playwright (thanh điều hướng ẩn "Phiên" khi bật Lite, không lỗi JS).

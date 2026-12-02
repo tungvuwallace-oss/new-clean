@@ -26,7 +26,8 @@
     type Capability,
   } from "../bridge";
   import { showOnboarding } from "../stores/onboarding";
-  import { refreshOllama } from "../stores/settings";
+  import { refreshOllama, setAppMode, type AppMode } from "../stores/settings";
+  import { section } from "../stores/ui";
   import { refreshWatchRoots, runScan, startWorker } from "../stores/watch";
   import { refreshCapability } from "../stores/capability";
   import { onMount } from "svelte";
@@ -210,6 +211,20 @@
     }
   }
 
+  // Step 1 choice: Full (AI) continues the wizard; Lite (Clean + Sort only)
+  // needs no profile, folders, Ollama or model — straight into the app.
+  let chosenMode = $state<AppMode>("full");
+  async function startWithMode() {
+    await setAppMode(chosenMode);
+    if (chosenMode === "lite") {
+      await setOnboarded().catch(() => {});
+      section.set("cleaner");
+      showOnboarding.set(false);
+      return;
+    }
+    step = 2;
+  }
+
   function skipAll() {
     void setOnboarded();
     showOnboarding.set(false);
@@ -231,10 +246,24 @@
         <div class="ob-logo">🧠</div>
         <h1>{$t("ob.welcomeTitle")}</h1>
         <p class="ob-lead">{$t("ob.welcomeBody")}</p>
+        <div class="ob-modes" role="radiogroup" aria-label={$t("mode.title")}>
+          {#each ["lite", "full"] as m (m)}
+            <button
+              class="ob-mode"
+              class:on={chosenMode === m}
+              role="radio"
+              aria-checked={chosenMode === m}
+              onclick={() => (chosenMode = m as AppMode)}
+            >
+              <span class="ob-mode-t">{$t("mode." + m)}</span>
+              <span class="ob-mode-d">{$t("mode." + m + "Desc")}</span>
+            </button>
+          {/each}
+        </div>
       </div>
       <div class="ob-actions">
         <button class="ghost" onclick={skipAll}>{$t("ob.skip")}</button>
-        <button class="primary" onclick={() => (step = 2)}>{$t("ob.start")}</button>
+        <button class="primary" onclick={startWithMode}>{$t("ob.start")}</button>
       </div>
 
     {:else if step === 2}
@@ -484,4 +513,9 @@
   .primary { height: 40px; padding: 0 22px; background: var(--accent); color: #fff; border: none; border-radius: 9px; font-size: 13.5px; font-weight: 620; cursor: pointer; }
   .primary:disabled { opacity: 0.6; cursor: default; }
   .ghost { height: 40px; padding: 0 18px; background: none; border: 1px solid var(--line); border-radius: 9px; font-size: 13px; color: var(--ink-soft); cursor: pointer; }
+  .ob-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 18px; text-align: left; }
+  .ob-mode { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); cursor: pointer; text-align: left; }
+  .ob-mode.on { border-color: var(--accent); background: var(--accent-tint); }
+  .ob-mode-t { font-size: 14px; font-weight: 640; color: var(--ink); }
+  .ob-mode-d { font-size: 12px; color: var(--ink-soft); line-height: 1.45; }
 </style>

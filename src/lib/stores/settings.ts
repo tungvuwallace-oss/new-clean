@@ -8,6 +8,12 @@ export const aiEnabled = writable<boolean>(false);
 /** Selected Ollama model. */
 export const aiModel = writable<string>("");
 
+/** Product mode. "full" = Clean + Sort + AI (index, chat, Ollama).
+ *  "lite" = Clean + Sort only: no background indexing, no Ollama, no chat —
+ *  light on 8GB machines. See DANH-GIA-AI-LOCAL.md (B1). */
+export type AppMode = "full" | "lite";
+export const appMode = writable<AppMode>("full");
+
 let store: Store | null = null;
 const FILE = "settings.json";
 
@@ -24,10 +30,18 @@ export async function initSettings(): Promise<void> {
   let savedModel: string | undefined;
   try {
     store = await load(FILE, { autoSave: false });
+    const savedMode = await store.get<AppMode>("appMode");
+    // Existing installs keep the full app; new users choose during onboarding.
+    appMode.set(savedMode === "lite" ? "lite" : "full");
     savedEnabled = await store.get<boolean>("aiEnabled");
     savedModel = await store.get<string>("aiModel");
   } catch {
     store = null;
+  }
+  // Lite never talks to Ollama — don't even probe it.
+  if (get(appMode) === "lite") {
+    aiEnabled.set(false);
+    return;
   }
 
   const st = await ollamaStatus().catch(() => ({ running: false, models: [] }));
@@ -50,6 +64,7 @@ async function persist(): Promise<void> {
   try {
     await store.set("aiEnabled", get(aiEnabled));
     await store.set("aiModel", get(aiModel));
+    await store.set("appMode", get(appMode));
     await store.save();
   } catch {
     /* ignore */
@@ -67,5 +82,29 @@ export function setAiModel(m: string): void {
 
 /** True when AI answering can actually run right now. */
 export function aiActive(): boolean {
-  return get(aiEnabled) && get(ollama).running && !!get(aiModel);
+  return get(appMode) === "full" && get(aiEnabled) && get(ollama).running && !!get(aiModel);
+}
+
+/** Start/stop everything AI-related so the mode takes effect immediately. */
+export async function applyAppMode(mode: AppMode): Promise<void> {
+  const watch = await import("./watch");
+  if (mode === "lite") {
+    watch.stopWorker();
+    watch.stopReconcile();
+    const ui = await import("./ui");
+    if (get(ui.section) === "notebooks") ui.section.set("cleaner");
+  } else {
+    watch.startWorker(); // process any already-discovered files right away
+    void watch.runScan(); // scan for new files in parallel
+    watch.startReconcile(); // periodic re-scan: new files + deletions → missing
+    const { startOllamaRuntime } = await import("../bridge");
+    void startOllamaRuntime().then(() => refreshOllama());
+  }
+}
+
+export async function setAppMode(mode: AppMode): Promise<void> {
+  appMode.set(mode);
+  if (mode === "lite") aiEnabled.set(false);
+  await persist();
+  await applyAppMode(mode);
 }
