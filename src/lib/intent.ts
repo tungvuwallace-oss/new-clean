@@ -31,6 +31,7 @@ export function parseIntent(input: string): Intent {
   const doc = has(t, "word", "doc", "docx", "excel", "xls", "xlsx", "powerpoint", "ppt", "pptx", "van ban", "tai lieu");
 
   if (has(t, "zalo")) return { kind: "zalo" };
+  if (has(t, "hoa don", "invoice", "e invoice", "hddt")) return { kind: "tool", tool: "invoice", mode: "invoice" };
   if (has(t, "ket sat", "ma hoa", "giau file", "cat giay to", "bao mat file")) return { kind: "tool", tool: "vault", mode: "vault" };
   if (has(t, "dien thoai", "qr", "wifi", "wi fi", "gui file sang", "chuyen file sang", "nhan file")) return { kind: "tool", tool: "transfer", mode: "transfer" };
   if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) return { kind: "tool", tool: "watermark", mode: "watermark" };

@@ -19,6 +19,7 @@
     toolWatermark,
     toolCompressTarget,
     toolDossier,
+    toolInvoices,
     officeStatus,
     onToolProgress,
     type OfficeStatus,
@@ -33,10 +34,10 @@
   import TransferPanel from "./TransferPanel.svelte";
   import VaultPanel from "./VaultPanel.svelte";
 
-  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault";
+  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
   type Mode =
     | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall"
-    | "dossier" | "watermark" | "transfer" | "vault";
+    | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
 
   const IMG_EXT = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic", "heif"];
   const IMG = [{ name: "Ảnh", extensions: IMG_EXT }];
@@ -51,6 +52,7 @@
     { id: "dossier", mode: "dossier", fg: "#FFD983", color: "#A16207", tint: "rgba(245, 184, 61, 0.18)" },
     { id: "watermark", mode: "watermark", fg: "#FF9EC4", color: "#BE185D", tint: "rgba(236, 72, 153, 0.16)" },
     { id: "transfer", mode: "transfer", fg: "#7DD3FC", color: "#0369A1", tint: "rgba(56, 189, 248, 0.16)" },
+    { id: "invoice", mode: "invoice", fg: "#86EFAC", color: "#15803D", tint: "rgba(74, 222, 128, 0.14)" },
     { id: "vault", mode: "vault", fg: "#FDE68A", color: "#3F3F46", tint: "rgba(253, 230, 138, 0.14)" },
     { id: "archive", mode: "zip", fg: "#6EE7A0", color: "#2F6F4F", tint: "rgba(59, 165, 92, 0.16)" },
     { id: "img2pdf", mode: "img2pdf", fg: "#8EC0FF", color: "#2B5FAD", tint: "rgba(92, 162, 247, 0.16)" },
@@ -70,6 +72,7 @@
     watermark: ["watermark"],
     transfer: ["transfer"],
     vault: ["vault"],
+    invoice: ["invoice"],
   };
 
   let tool = $state<ToolId | null>(null);
@@ -137,6 +140,7 @@
     mode === "unzip" ? ARCHIVE
     : mode === "img2pdf" || mode === "shrink" ? IMG
     : mode === "dossier" || mode === "watermark" ? IMG_PDF
+    : mode === "invoice" ? [{ name: "Hoá đơn XML", extensions: ["xml"] }]
     : mode === "office" ? OFFICE
     : mode === "zip" ? undefined
     : PDF,
@@ -238,6 +242,7 @@
           : mode === "office" ? await toolOfficeToPdf(files)
           : mode === "pdfsmall" ? (pdfTarget > 0 ? await toolCompressTarget(files, pdfTarget) : await toolPdfCompress(files, pdfLevel))
           : mode === "watermark" ? await toolWatermark(files, { text: wmFinal, color: wmColor })
+          : mode === "invoice" ? await toolInvoices(files)
           : mode === "dossier"
             ? await toolDossier(files, {
                 enhance: dosEnhance,
@@ -265,6 +270,10 @@
   const resultLine = $derived.by(() => {
     if (!result) return "";
     const p = { n: result.count, in: formatBytes(result.bytes_in), out: formatBytes(result.bytes_out) };
+    if (mode === "invoice") {
+      const r = result as ToolResult & { duplicates?: number; total_text?: string };
+      return tr("tools.res_invoice", { n: r.count, dup: r.duplicates ?? 0, total: r.total_text ?? "0" });
+    }
     if (mode === "pdfsmall" && pdfTarget > 0) return tr("tools.res_target", { ...p, target: sizeLabel(pdfTarget) });
     return tr("tools.res_" + mode, p);
   });
@@ -296,7 +305,9 @@
         {#each CARDS as c (c.id)}
           <div class="card">
             <span class="ic" style:color={c.fg} style:background={c.tint} aria-hidden="true">
-              {#if c.id === "transfer"}
+              {#if c.id === "invoice"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"></path><path d="M9 8h6M9 12h6M9 16h3"></path></svg>
+              {:else if c.id === "transfer"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="12" height="9" rx="1.5"></rect><path d="M5 18h6"></path><rect x="16" y="6" width="6" height="12" rx="1.5"></rect><path d="M8 3c2.5-1.3 5.5-1.3 8 0"></path></svg>
               {:else if c.id === "vault"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="12" cy="12" r="3.2"></circle><path d="M12 8.8V7M12 17v-1.8M15.2 12H17M7 12h1.8M7 20v1.5M17 20v1.5"></path></svg>
@@ -379,7 +390,7 @@
         <h3>{$t("tools.step1")}</h3>
         <div class="pick-row">
           <button class="pick" onclick={addFiles} disabled={running}>{single && files.length ? $t("tools.change") : $t("tools.pickFiles")}</button>
-          {#if mode === "zip"}
+          {#if mode === "zip" || mode === "invoice"}
             <button class="pick ghost" onclick={addFolder} disabled={running}>{$t("tools.pickFolder")}</button>
           {/if}
         </div>
@@ -482,6 +493,8 @@
             </div>
             {#if wmFinal}<p class="wm-preview">“{wmFinal}”</p>{/if}
           {/if}
+        {:else if mode === "invoice"}
+          <p class="hint">{$t("tools.invoiceHow")}</p>
         {:else if mode === "pdfsmall"}
           <p class="opt-label">{$t("tools.pdfGoal")}</p>
           <div class="choices" role="radiogroup" aria-label={$t("tools.pdfGoal")}>

@@ -15,7 +15,7 @@ _Lập 2026-12-03. Nguyên tắc chia bản: **Lite = mọi thứ không cần A
 | 2 | **Lọc ảnh chụp màn hình, ảnh mờ, ảnh tối** để dọn | ✓ | | xong |
 | 3 | **Chuyển file điện thoại ↔ máy qua Wi-Fi bằng QR** (máy chạy server tạm trong mạng nội bộ, có mã PIN, tự tắt) | ✓ | | xong |
 | 3 | **Két sắt riêng tư**: thư mục mã hoá bằng mật khẩu; tìm file nhạy cảm theo tên/vị trí | ✓ | Nhận diện file nhạy cảm theo **nội dung** (OCR: CCCD, sao kê…) | xong (Lite: theo tên; Full/OCR: chờ) |
-| 4 | **Hoá đơn điện tử**: đọc XML hoá đơn (chuẩn TCT), đặt tên, xếp theo tháng/nhà cung cấp, xuất Excel tổng hợp | ✓ (XML) | Đọc hoá đơn **PDF/ảnh** (OCR + AI) | chờ |
+| 4 | **Hoá đơn điện tử**: đọc XML hoá đơn (chuẩn TCT), đặt tên, xếp theo tháng/nhà cung cấp, xuất Excel tổng hợp | ✓ (XML) | Đọc hoá đơn **PDF/ảnh** (OCR + AI) | Lite xong, Full chờ |
 | 5 | **Nói là làm**: ô lệnh hiểu nhiều câu hơn | ✓ (quy tắc) | **Giọng nói tiếng Việt offline** (Whisper) + hiểu câu tự do bằng AI local | chờ |
 | 6 | **Tìm file nhanh toàn máy** bằng phím tắt (kiểu Everything/Spotlight) | ✓ | Tìm theo nội dung (đã có ở Hỏi tài liệu) | chờ |
 | 6 | **Tự cập nhật phiên bản** | ✓ | | cần quyết định nơi đặt bản cập nhật (repo đang private) |

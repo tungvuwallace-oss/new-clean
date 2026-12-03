@@ -1050,6 +1050,18 @@ export const findSensitiveFiles = () =>
     { path: "/Users/mac/Desktop/Sao ke VCB thang 10.pdf", name: "Sao ke VCB thang 10.pdf", size: 340_000, kind: "Sao kê ngân hàng" },
   ]);
 
+/** E-invoices → organised copies + Excel. Mapped onto ToolResult for the Tools UI. */
+export async function toolInvoices(paths: string[]): Promise<ToolResult & { duplicates: number; total_text: string }> {
+  const r = await tool<{
+    count: number; duplicates: number; total: number; total_text: string;
+    out_dir: string; excel: string; skipped: { path: string; reason: string }[];
+  }>("tool_invoices", { paths }, () => ({
+    count: 12, duplicates: 1, total: 48_350_000, total_text: "48.350.000",
+    out_dir: "/Users/mac/Downloads/Hoa don (da sap xep)", excel: "/Users/mac/Downloads/Hoa don (da sap xep)/Tong hop hoa don.xlsx", skipped: [],
+  }));
+  return { outputs: [r.excel, r.out_dir], skipped: r.skipped, bytes_in: 0, bytes_out: 0, count: r.count, duplicates: r.duplicates, total_text: r.total_text };
+}
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));

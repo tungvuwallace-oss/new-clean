@@ -1212,3 +1212,12 @@ npm run tauri icon src-tauri/icons/source.png
 > nền/Tài liệu/Tải về. Verify: **37/37 test Rust trong crate thật** (gồm server đầu-cuối: trang, upload, download,
 > sai mã 404; két: khối biên 64 KiB, file rỗng, sai mật khẩu, sửa 1 byte bị phát hiện, id chứa "../" bị chặn),
 > intent 24/24, svelte-check, Playwright. Windows có thể hỏi quyền tường lửa khi bắt đầu chia sẻ.
+
+> **Đợt 4: Hoá đơn điện tử (Lite).** `invoice.rs`: đọc XML hoá đơn theo chuẩn Tổng cục Thuế (không phụ thuộc
+> namespace; ký hiệu, số, ngày, người bán/mua + MST, tiền trước thuế/thuế/tổng, mã CQT). Công cụ mới "Hoá đơn
+> điện tử": chọn file .xml hoặc cả thư mục → **chép** (không di chuyển) sang "Hoa don (da sap xep)"/<năm-tháng>/<người
+> bán>/ với tên "ngày - người bán - số HĐ - số tiềnđ.xml", kèm PDF cùng tên nếu có; hoá đơn trùng (cùng MST
+> người bán + ký hiệu + số) chỉ lấy 1 lần; xuất "Tong hop hoa don.xlsx" (định dạng #,##0, dòng tiêu đề cố định,
+> bộ lọc, dòng TỔNG CỘNG bằng công thức SUM). Ô lệnh hiểu "hoá đơn". Verify: **39/39 test Rust trong crate thật**,
+> file Excel mở được bằng openpyxl và LibreOffice (tổng đúng), intent 25/25, svelte-check. Bản Full (đọc hoá đơn
+> PDF/ảnh bằng OCR + AI) làm sau.

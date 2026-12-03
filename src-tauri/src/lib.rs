@@ -13,6 +13,7 @@ mod office;
 mod dossier;
 mod transfer;
 mod vault;
+mod invoice;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -1060,6 +1061,23 @@ fn find_sensitive_files(app: tauri::AppHandle) -> Vec<vault::SensitiveFile> {
         .into_iter()
         .filter(|f| vault_root.as_ref().map(|v| !Path::new(&f.path).starts_with(v)).unwrap_or(true))
         .collect()
+}
+
+/// E-invoices: parse XML, copy into month/seller folders, write Excel summary.
+#[tauri::command(async)]
+fn tool_invoices(paths: Vec<String>, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    let rep = invoice::organize(&to_paths(&paths), &tool_progress(&app))?;
+    let total: f64 = rep.invoices.iter().map(|i| i.total).sum();
+    Ok(serde_json::json!({
+        "count": rep.invoices.len(),
+        "duplicates": rep.duplicates,
+        "total": total,
+        "total_text": invoice::vn_money(total),
+        "months": invoice::month_totals(&rep.invoices),
+        "out_dir": rep.out_dir,
+        "excel": rep.excel,
+        "skipped": rep.skipped,
+    }))
 }
 
 /// Watermark ID copies (images / PDFs) with repeated diagonal text.
@@ -3405,6 +3423,7 @@ pub fn run() {
             vault_extract,
             vault_delete,
             find_sensitive_files,
+            tool_invoices,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,
