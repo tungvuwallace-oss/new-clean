@@ -11,6 +11,8 @@ mod similar;
 mod tools;
 mod office;
 mod dossier;
+mod transfer;
+mod vault;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -946,6 +948,118 @@ fn zalo_folders(app: tauri::AppHandle) -> Vec<ZaloFolder> {
         }
     }
     out
+}
+
+// ---- Chuyển file qua Wi-Fi (transfer.rs) ---------------------------------
+
+/// Start the local transfer server. Received files go to `dest` (default:
+/// Downloads/BIZZTALK); `share` are files the phone may download.
+#[tauri::command(async)]
+fn transfer_start(dest: Option<String>, share: Vec<String>, app: tauri::AppHandle) -> Result<transfer::TransferInfo, String> {
+    let dest = match dest {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => app.path().download_dir().map_err(|e| e.to_string())?.join("BIZZTALK"),
+    };
+    let emit_app = app.clone();
+    transfer::start(
+        dest,
+        to_paths(&share),
+        std::sync::Arc::new(move |ev| {
+            let _ = emit_app.emit("transfer-event", ev);
+        }),
+    )
+}
+
+#[tauri::command]
+fn transfer_stop() {
+    transfer::stop("user");
+}
+
+#[tauri::command]
+fn transfer_current() -> Option<transfer::TransferInfo> {
+    transfer::current()
+}
+
+// ---- Két sắt (vault.rs) ----------------------------------------------------
+
+fn vault_dir(app: &tauri::AppHandle, dir: Option<String>) -> Result<PathBuf, String> {
+    match dir {
+        Some(d) if !d.is_empty() => Ok(PathBuf::from(d)),
+        _ => Ok(app.path().document_dir().map_err(|e| e.to_string())?.join("BIZZTALK Ket sat")),
+    }
+}
+
+#[tauri::command(async)]
+fn vault_status(dir: Option<String>, app: tauri::AppHandle) -> Result<vault::VaultStatus, String> {
+    Ok(vault::status(&vault_dir(&app, dir)?))
+}
+
+#[tauri::command(async)]
+fn vault_create(dir: Option<String>, password: String, app: tauri::AppHandle) -> Result<(), String> {
+    vault::create(&vault_dir(&app, dir)?, &password)
+}
+
+#[tauri::command(async)]
+fn vault_unlock(dir: Option<String>, password: String, app: tauri::AppHandle) -> Result<(), String> {
+    vault::unlock(&vault_dir(&app, dir)?, &password)
+}
+
+#[tauri::command]
+fn vault_lock() {
+    vault::lock();
+}
+
+#[tauri::command(async)]
+fn vault_list() -> Result<Vec<vault::Entry>, String> {
+    vault::list()
+}
+
+/// Seal files; with `trash_originals`, only originals that were verified
+/// (decrypted back and compared) are moved to the Trash.
+#[tauri::command(async)]
+fn vault_add(paths: Vec<String>, trash_originals: bool) -> Result<vault::AddResult, String> {
+    let mut r = vault::add(&to_paths(&paths))?;
+    if trash_originals {
+        for p in r.verified.clone() {
+            if let Err(e) = trash::delete(&p) {
+                r.skipped.push(tools::Skipped { path: p, reason: format!("Đã cất nhưng không chuyển được bản gốc vào Thùng rác: {e}") });
+            }
+        }
+    }
+    Ok(r)
+}
+
+#[tauri::command(async)]
+fn vault_extract(ids: Vec<String>, dest: String) -> Result<Vec<String>, String> {
+    vault::extract(&ids, Path::new(&dest))
+}
+
+/// Remove entries from the vault (to the Trash — still encrypted there).
+#[tauri::command(async)]
+fn vault_delete(ids: Vec<String>) -> Result<usize, String> {
+    let mut n = 0;
+    for p in vault::entry_paths(&ids)? {
+        if trash::delete(&p).is_ok() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Files in Desktop / Documents / Downloads whose names look sensitive.
+#[tauri::command(async)]
+fn find_sensitive_files(app: tauri::AppHandle) -> Vec<vault::SensitiveFile> {
+    let mut roots = Vec::new();
+    for d in [app.path().desktop_dir(), app.path().document_dir(), app.path().download_dir()].into_iter().flatten() {
+        if d.is_dir() {
+            roots.push(d);
+        }
+    }
+    let vault_root = vault_dir(&app, None).ok();
+    vault::find_sensitive(&roots)
+        .into_iter()
+        .filter(|f| vault_root.as_ref().map(|v| !Path::new(&f.path).starts_with(v)).unwrap_or(true))
+        .collect()
 }
 
 /// Watermark ID copies (images / PDFs) with repeated diagonal text.
@@ -3279,6 +3393,18 @@ pub fn run() {
             tool_compress_target,
             tool_dossier,
             zalo_folders,
+            transfer_start,
+            transfer_stop,
+            transfer_current,
+            vault_status,
+            vault_create,
+            vault_unlock,
+            vault_lock,
+            vault_list,
+            vault_add,
+            vault_extract,
+            vault_delete,
+            find_sensitive_files,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

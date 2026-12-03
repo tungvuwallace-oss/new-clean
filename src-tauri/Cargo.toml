@@ -48,6 +48,13 @@ tar = "0.4"
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }
 # Watermark text rendering (dossier.rs) with the bundled DejaVu Sans Bold.
 ab_glyph = "0.2"
+# Phone ↔ computer transfer over Wi-Fi (transfer.rs).
+tiny_http = "0.12"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+getrandom = "0.2"
+# Private vault (vault.rs): Argon2id + XChaCha20-Poly1305 STREAM (RustCrypto).
+chacha20poly1305 = { version = "0.10", features = ["stream"] }
+argon2 = "0.5"
 
 # Disk usage for the home screen (statvfs / GetDiskFreeSpaceExW). Both crates
 # are already in the dependency tree.

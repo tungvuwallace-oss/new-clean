@@ -987,6 +987,69 @@ export const toolDossier = (
     reached: true,
   }));
 
+// ---- Chuyển file qua Wi-Fi ---------------------------------------------------
+
+export interface TransferInfo {
+  url: string;
+  /** Ready-to-inline SVG of the QR code. */
+  qr_svg: string;
+  dest: string;
+  shared: string[];
+}
+export type TransferEvent =
+  | { kind: "received"; name: string; path: string; size: number }
+  | { kind: "sent"; name: string }
+  | { kind: "stopped"; reason: string };
+
+const DEV_QR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21" width="240" height="240"><rect width="21" height="21" fill="#fff"/><path d="M1 1h7v7H1zM13 1h7v7h-7zM1 13h7v7H1zM10 10h2v2h-2zM14 14h3v3h-3z" fill="#000"/></svg>';
+export const transferStart = (share: string[], dest?: string) =>
+  tool<TransferInfo>("transfer_start", { share, dest: dest ?? null }, () => ({
+    url: "http://192.168.1.20:51234/0f3a9c2e7b1d44a8a1c2d3e4f5a6b7c8/",
+    qr_svg: DEV_QR,
+    dest: "/Users/mac/Downloads/BIZZTALK",
+    shared: share,
+  }));
+export const transferStop = () => tool<void>("transfer_stop", {}, () => undefined);
+export const transferCurrent = () => tool<TransferInfo | null>("transfer_current", {}, () => null);
+export async function onTransferEvent(cb: (e: TransferEvent) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<TransferEvent>("transfer-event", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
+// ---- Két sắt -----------------------------------------------------------------
+
+export interface VaultStatus { dir: string; exists: boolean; unlocked: boolean }
+export interface VaultEntry { id: string; name: string; size: number; mtime: number; added: number }
+export interface SensitiveFile { path: string; name: string; size: number; kind: string }
+
+let devVault: VaultEntry[] = [];
+let devUnlocked = false;
+export const vaultStatus = () =>
+  tool<VaultStatus>("vault_status", {}, () => ({ dir: "/Users/mac/Documents/BIZZTALK Ket sat", exists: devVault.length > 0 || devUnlocked, unlocked: devUnlocked }));
+export const vaultCreate = (password: string) =>
+  tool<void>("vault_create", { password }, () => { devUnlocked = true; });
+export const vaultUnlock = (password: string) =>
+  tool<void>("vault_unlock", { password }, () => { devUnlocked = true; });
+export const vaultLock = () => tool<void>("vault_lock", {}, () => { devUnlocked = false; });
+export const vaultList = () => tool<VaultEntry[]>("vault_list", {}, () => devVault);
+export const vaultAdd = (paths: string[], trashOriginals: boolean) =>
+  tool<{ verified: string[]; skipped: { path: string; reason: string }[] }>("vault_add", { paths, trashOriginals }, () => {
+    devVault = [...devVault, ...paths.map((p, i) => ({ id: "ab" + i + Date.now(), name: p.split("/").pop() ?? p, size: 240_000, mtime: 0, added: Date.now() / 1000 }))];
+    return { verified: paths, skipped: [] };
+  });
+export const vaultExtract = (ids: string[], dest: string) =>
+  tool<string[]>("vault_extract", { ids, dest }, () => ids.map((id) => `${dest}/${id}.jpg`));
+export const vaultDelete = (ids: string[]) =>
+  tool<number>("vault_delete", { ids }, () => { devVault = devVault.filter((e) => !ids.includes(e.id)); return ids.length; });
+export const findSensitiveFiles = () =>
+  tool<SensitiveFile[]>("find_sensitive_files", {}, () => [
+    { path: "/Users/mac/Downloads/CCCD_mat_truoc.jpg", name: "CCCD_mat_truoc.jpg", size: 1_200_000, kind: "Căn cước" },
+    { path: "/Users/mac/Desktop/Sao ke VCB thang 10.pdf", name: "Sao ke VCB thang 10.pdf", size: 340_000, kind: "Sao kê ngân hàng" },
+  ]);
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));

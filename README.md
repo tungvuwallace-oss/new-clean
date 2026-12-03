@@ -1199,3 +1199,16 @@ npm run tauri icon src-tauri/icons/source.png
 > nhắn — và mở bằng bộ Dọn dẹp sẵn có (trùng, lớn, cũ, ảnh giống…). Màn Dọn dẹp trống có nút nhanh "Tải về"
 > và "Zalo (dung lượng)"; ô lệnh hiểu "dọn zalo". Verify: test similar 4/4 (thêm mờ/tối + cache cũ),
 > intent 22/22, cargo check, svelte-check, Playwright.
+
+> **Đợt 3: Chuyển file với điện thoại + Két sắt riêng tư (cả Lite và Full).** `transfer.rs`: server HTTP nhỏ
+> (tiny_http) trên IP mạng nội bộ, cổng ngẫu nhiên, đường dẫn chứa mã ngẫu nhiên 128-bit (sai mã → 404),
+> QR (SVG) để điện thoại quét; trang tiếng Việt trên điện thoại gửi file lên (PUT, tên được làm sạch, ghi file
+> tạm rồi đổi tên, tối đa 4 GB/file) và tải về các file người dùng chọn chia sẻ; tự dừng sau 15 phút không dùng.
+> `vault.rs`: Argon2id (64 MiB, 3 vòng) → khoá; mỗi file XChaCha20-Poly1305 dạng STREAM 64 KiB (BE32, cờ khối
+> cuối), tên/kích thước mã hoá riêng, nội dung gắn với nonce siêu dữ liệu; trên đĩa chỉ là `<id ngẫu
+> nhiên>.bzv` + `vault.json` (salt, tham số, giá trị kiểm tra). Cất xong giải mã lại so từng byte rồi mới cho
+> chuyển bản gốc vào Thùng rác. Không có khôi phục mật khẩu (UI bắt xác nhận). Két tự khoá khi rời màn hình.
+> Tìm file nhạy cảm theo tên (CCCD, hộ chiếu, sao kê, hợp đồng…, bỏ dấu kể cả tên NFD của macOS) ở Màn hình
+> nền/Tài liệu/Tải về. Verify: **37/37 test Rust trong crate thật** (gồm server đầu-cuối: trang, upload, download,
+> sai mã 404; két: khối biên 64 KiB, file rỗng, sai mật khẩu, sửa 1 byte bị phát hiện, id chứa "../" bị chặn),
+> intent 24/24, svelte-check, Playwright. Windows có thể hỏi quyền tường lửa khi bắt đầu chia sẻ.

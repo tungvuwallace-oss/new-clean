@@ -30,11 +30,13 @@
   import { recordActivity } from "../stores/activity";
   import { toolRequest } from "../stores/ui";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import TransferPanel from "./TransferPanel.svelte";
+  import VaultPanel from "./VaultPanel.svelte";
 
-  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark";
+  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault";
   type Mode =
     | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall"
-    | "dossier" | "watermark";
+    | "dossier" | "watermark" | "transfer" | "vault";
 
   const IMG_EXT = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic", "heif"];
   const IMG = [{ name: "Ảnh", extensions: IMG_EXT }];
@@ -48,6 +50,8 @@
   const CARDS: { id: ToolId; mode: Mode; fg: string; color: string; tint: string }[] = [
     { id: "dossier", mode: "dossier", fg: "#FFD983", color: "#A16207", tint: "rgba(245, 184, 61, 0.18)" },
     { id: "watermark", mode: "watermark", fg: "#FF9EC4", color: "#BE185D", tint: "rgba(236, 72, 153, 0.16)" },
+    { id: "transfer", mode: "transfer", fg: "#7DD3FC", color: "#0369A1", tint: "rgba(56, 189, 248, 0.16)" },
+    { id: "vault", mode: "vault", fg: "#FDE68A", color: "#3F3F46", tint: "rgba(253, 230, 138, 0.14)" },
     { id: "archive", mode: "zip", fg: "#6EE7A0", color: "#2F6F4F", tint: "rgba(59, 165, 92, 0.16)" },
     { id: "img2pdf", mode: "img2pdf", fg: "#8EC0FF", color: "#2B5FAD", tint: "rgba(92, 162, 247, 0.16)" },
     { id: "pdf", mode: "merge", fg: "#FF8A8A", color: "#B03A2E", tint: "rgba(229, 72, 77, 0.16)" },
@@ -64,6 +68,8 @@
     pdfsmall: ["pdfsmall"],
     dossier: ["dossier"],
     watermark: ["watermark"],
+    transfer: ["transfer"],
+    vault: ["vault"],
   };
 
   let tool = $state<ToolId | null>(null);
@@ -290,7 +296,11 @@
         {#each CARDS as c (c.id)}
           <div class="card">
             <span class="ic" style:color={c.fg} style:background={c.tint} aria-hidden="true">
-              {#if c.id === "dossier"}
+              {#if c.id === "transfer"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="12" height="9" rx="1.5"></rect><path d="M5 18h6"></path><rect x="16" y="6" width="6" height="12" rx="1.5"></rect><path d="M8 3c2.5-1.3 5.5-1.3 8 0"></path></svg>
+              {:else if c.id === "vault"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="12" cy="12" r="3.2"></circle><path d="M12 8.8V7M12 17v-1.8M15.2 12H17M7 12h1.8M7 20v1.5M17 20v1.5"></path></svg>
+              {:else if c.id === "dossier"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="15" rx="2"></rect><path d="M7 3h10a2 2 0 0 1 2 2v13"></path><circle cx="9.5" cy="12" r="2"></circle><path d="M6.5 17.5c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4"></path></svg>
               {:else if c.id === "watermark"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m6 16 12-8"></path><path d="m6 11 6-4M12 17l6-4"></path></svg>
@@ -318,6 +328,11 @@
     {:else}
       <button class="back" onclick={back}>{$t("tools.back")}</button>
       <h1>{$t("tools." + tool)}</h1>
+      {#if tool === "transfer"}
+        <TransferPanel />
+      {:else if tool === "vault"}
+        <VaultPanel />
+      {:else}
 
       {#if MODES[tool].length > 1}
         <div class="modes" role="radiogroup" aria-label={$t("tools." + tool)}>
@@ -535,6 +550,7 @@
             {/each}
           </ul>
         </div>
+      {/if}
       {/if}
     {/if}
   </div>

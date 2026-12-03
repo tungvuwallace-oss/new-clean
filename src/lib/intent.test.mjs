@@ -15,6 +15,8 @@ const cases = [
   ["Sắp xếp tài liệu học kỳ này giúp tôi", "topics"],
   ["Tìm hiểu hợp đồng thuê nhà nói gì", "unknown"],
   ["", "unknown"],
+  ["gửi ảnh từ điện thoại vào máy", "transfer"],
+  ["cất CCCD vào két sắt", "vault"],
   ["dọn zalo giúp tôi", "zalo"],
   ["nén file pdf cho nhẹ", "pdfsmall"],
   ["nén file ảnh", "shrink"],
