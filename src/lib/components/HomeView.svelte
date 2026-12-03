@@ -1,8 +1,9 @@
 <script lang="ts">
   // BIZZTALK start screen (design "BIZZTALK · Trang chủ (gọn)"): greeting on a
   // night-mountain scene, one command box, six tool tiles, disk bar + "Dọn nhanh".
-  import { onMount } from "svelte";
-  import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder, aiParseCommand } from "../bridge";
+  import { onMount, onDestroy } from "svelte";
+  import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder, aiParseCommand, voiceStatus, voiceDownload, voiceTranscribe, onVoiceProgress } from "../bridge";
+  import { micSupported, startRecording, type Recording } from "../mic";
   import { t, tr } from "../i18n";
   import { section, route, openTool, openCleaner } from "../stores/ui";
   import { appMode, ollama, aiModel } from "../stores/settings";
@@ -38,8 +39,72 @@
 
   let thinking = $state(false);
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  // ---- Voice (Full): press the mic, speak, press again (auto-stops at 15 s).
+  let mic = $state<"idle" | "download" | "rec" | "stt">("idle");
+  let dlPct = $state(0);
+  let recSec = $state(0);
+  let rec: Recording | null = null;
+  let recTimer: ReturnType<typeof setInterval> | null = null;
+  const showMic = $derived($appMode === "full" && micSupported());
+
+  async function micClick() {
+    if (mic === "rec") return void finishRec();
+    if (mic !== "idle") return;
+    hint = "";
+    try {
+      const st = await voiceStatus();
+      if (!st.available) return void (hint = $t("bz.needFull"));
+      if (!st.model_ready) {
+        if (!confirm(tr("bz.voiceGet", { mb: st.download_mb }))) return;
+        mic = "download";
+        dlPct = 0;
+        const un = await onVoiceProgress((p) => (dlPct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0));
+        try {
+          await voiceDownload();
+        } finally {
+          un();
+        }
+      }
+      rec = await startRecording();
+      mic = "rec";
+      recSec = 0;
+      recTimer = setInterval(() => {
+        recSec = Math.floor(rec?.seconds() ?? 0);
+        if (recSec >= 15) void finishRec();
+      }, 250);
+    } catch (e) {
+      mic = "idle";
+      const m = String(e);
+      hint = /NotAllowed|Permission|denied/i.test(m) ? $t("bz.micDenied") : tr("tools.error", { err: m.replace(/^Error:\s*/, "") });
+    }
+  }
+
+  async function finishRec() {
+    if (!rec) return;
+    if (recTimer) clearInterval(recTimer);
+    recTimer = null;
+    const r = rec;
+    rec = null;
+    mic = "stt";
+    try {
+      const text = (await voiceTranscribe(await r.stop())).trim();
+      mic = "idle";
+      if (!text) return void (hint = $t("bz.voiceEmpty"));
+      ask = text;
+      await submit();
+    } catch (e) {
+      mic = "idle";
+      hint = tr("tools.error", { err: String(e).replace(/^Error:\s*/, "") });
+    }
+  }
+
+  onDestroy(() => {
+    if (recTimer) clearInterval(recTimer);
+    rec?.cancel();
+  });
+
+  async function submit(e?: Event) {
+    e?.preventDefault();
     const q = ask.trim();
     if (!q || thinking) return;
     hint = "";
@@ -118,11 +183,24 @@
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#9CC2FF"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
       <label for="bzask" class="sr">{$t("bz.askLabel")}</label>
       <input id="bzask" bind:value={ask} placeholder={$t("bz.askPh")} autocomplete="off" disabled={thinking} />
+      {#if showMic}
+        <button type="button" class="mic" class:on={mic === "rec"} onclick={micClick} disabled={thinking || mic === "download" || mic === "stt"}
+          aria-label={mic === "rec" ? $t("bz.micStop") : $t("bz.micStart")} title={mic === "rec" ? $t("bz.micStop") : $t("bz.micStart")}>
+          {#if mic === "rec"}
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+          {:else}
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>
+          {/if}
+        </button>
+      {/if}
       <button type="submit" class="send" aria-label={$t("bz.send")} disabled={!ask.trim() || thinking}>
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14" /><path d="m21 3-7 18-4-7-7-4z" /></svg>
       </button>
     </form>
-    {#if thinking}<p class="hint" role="status">{$t("bz.thinking")}</p>{:else if hint}<p class="hint" role="status">{hint}</p>{/if}
+    {#if mic === "download"}<p class="hint" role="status">{tr("bz.voiceDl", { pct: dlPct })}</p>
+    {:else if mic === "rec"}<p class="hint rec" role="status">{tr("bz.listening", { s: recSec })}</p>
+    {:else if mic === "stt"}<p class="hint" role="status">{$t("bz.transcribing")}</p>
+    {:else if thinking}<p class="hint" role="status">{$t("bz.thinking")}</p>{:else if hint}<p class="hint" role="status">{hint}</p>{/if}
 
     <div class="tiles">
       <button class="tile" onclick={() => section.set("topics")}>
@@ -186,6 +264,11 @@
   .ask input::placeholder { color: #9aa7c7; }
   .send { width: 48px; height: 48px; border-radius: 14px; border: none; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 14px var(--accent-glow); }
   .send:disabled { opacity: 0.5; box-shadow: none; cursor: default; }
+  .mic { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line-strong); background: transparent; color: #cfe0ff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .mic.on { background: #b42318; border-color: #b42318; color: #fff; animation: pulse 1.2s ease-in-out infinite; }
+  .mic:disabled { opacity: 0.5; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(237, 66, 69, 0.25); } }
+  .hint.rec { color: #ff9c9c; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .hint { margin: -8px 4px 0; font-size: 15px; color: #ffd983; }
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }

@@ -30,6 +30,9 @@ pdf-extract = "0.7"
 # Local embedding (ONNX Runtime + tokenizer). Only in the Full flavor: the Lite
 # build (`--no-default-features`) ships without it — see DANH-GIA-AI-LOCAL.md B3.
 fastembed = { version = "4", optional = true }
+# Full only: offline speech-to-text (whisper.cpp, CPU).
+whisper-rs = { version = "0.16", optional = true }
+base64 = "0.22"
 rusqlite = { version = "0.31", features = ["bundled"] }
 sqlite-vec = "0.1"
 zerocopy = "0.7"
@@ -72,7 +75,7 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["util",
 # "ai" = Full flavor (semantic search, topic sort, chat). Lite = Clean + Sort only:
 #   npm run tauri build -- --config src-tauri/tauri.lite.conf.json -- --no-default-features
 default = ["ai"]
-ai = ["dep:fastembed"]
+ai = ["dep:fastembed", "dep:whisper-rs"]
 
 [profile.release]
 # Lean release binary — aligns with R1 (light app on weak hardware).

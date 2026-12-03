@@ -1072,6 +1072,20 @@ export async function toolInvoices(paths: string[]): Promise<ToolResult & { dupl
   return { outputs: [r.excel, r.out_dir], skipped: r.skipped, bytes_in: 0, bytes_out: 0, count: r.count, duplicates: r.duplicates, total_text: r.total_text };
 }
 
+/** Full: offline voice input (whisper.cpp). */
+export interface VoiceStatus { available: boolean; model_ready: boolean; model_path: string; download_mb: number }
+export const voiceStatus = () =>
+  tool<VoiceStatus>("voice_status", {}, () => ({ available: true, model_ready: false, model_path: "", download_mb: 190 }));
+export const voiceDownload = () => tool<void>("voice_download", {}, () => undefined);
+export const voiceTranscribe = (pcm: string) => tool<string>("voice_transcribe", { pcm }, () => "nén pdf dưới 2 MB");
+export async function onVoiceProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<{ done: number; total: number }>("voice-progress", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));

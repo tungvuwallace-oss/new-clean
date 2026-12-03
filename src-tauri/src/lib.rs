@@ -15,6 +15,8 @@ mod transfer;
 mod vault;
 mod invoice;
 #[cfg(feature = "ai")]
+mod voice;
+#[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
 #[cfg(not(feature = "ai"))]
@@ -1561,6 +1563,53 @@ fn count_documents(paths: Vec<String>) -> usize {
                 .unwrap_or(false)
         })
         .count()
+}
+
+/// Full: offline voice input — status of the speech model.
+#[tauri::command]
+fn voice_status(app: tauri::AppHandle) -> serde_json::Value {
+    #[cfg(feature = "ai")]
+    {
+        if let Ok(d) = app.path().app_data_dir() {
+            return serde_json::to_value(voice::status(&d)).unwrap_or_default();
+        }
+    }
+    let _ = &app;
+    serde_json::json!({ "available": false, "model_ready": false, "model_path": "", "download_mb": 0 })
+}
+
+/// Full: download the speech model once (progress on "voice-progress").
+#[tauri::command(async)]
+fn voice_download(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(feature = "ai")]
+    {
+        use tauri::Emitter;
+        let d = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let a = app.clone();
+        return voice::download(&d, &move |done, total| {
+            let _ = a.emit("voice-progress", serde_json::json!({ "done": done, "total": total }));
+        });
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = app;
+        Err("Bản Lite không có nhập giọng nói.".into())
+    }
+}
+
+/// Full: transcribe base64 16 kHz mono PCM16 (Vietnamese) on this computer.
+#[tauri::command(async)]
+fn voice_transcribe(pcm: String, app: tauri::AppHandle) -> Result<String, String> {
+    #[cfg(feature = "ai")]
+    {
+        let d = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        return voice::transcribe(&d, &pcm);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (app, pcm);
+        Err("Bản Lite không có nhập giọng nói.".into())
+    }
 }
 
 /// Full: free-form command → structured action (validated again in the UI).
@@ -3431,6 +3480,9 @@ pub fn run() {
             find_sensitive_files,
             tool_invoices,
             ai_parse_command,
+            voice_status,
+            voice_download,
+            voice_transcribe,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

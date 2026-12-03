@@ -1221,3 +1221,16 @@ npm run tauri icon src-tauri/icons/source.png
 > bộ lọc, dòng TỔNG CỘNG bằng công thức SUM). Ô lệnh hiểu "hoá đơn". Verify: **39/39 test Rust trong crate thật**,
 > file Excel mở được bằng openpyxl và LibreOffice (tổng đúng), intent 25/25, svelte-check. Bản Full (đọc hoá đơn
 > PDF/ảnh bằng OCR + AI) làm sau.
+
+> **Đợt 5: "Nói là làm".** *Lite*: ô lệnh hiểu tham số — dung lượng ("nén pdf dưới 1,5MB", "hồ sơ online dưới
+> 1MB" → chọn sẵn mức, thêm mức lạ như 3 MB), chữ đóng dấu (trong ngoặc kép hoặc sau "chữ:"), thư mục quen
+> (Tải về, Màn hình nền, Tài liệu, Thư viện ảnh) và danh sách dọn (trùng, lớn, cũ, rác, rỗng, ảnh giống/mờ/tối,
+> chụp màn hình; cả trong Zalo). Quét xong mở thẳng danh sách đó; không có gì thì báo rõ ở đầu trang.
+> *Full*: câu luật không hiểu → AI local (Ollama, `format: json`, nhiệt độ 0) chọn 1 trong 20 việc; app kiểm lại
+> từng trường (việc lạ, thư mục lạ, dung lượng âm → bỏ), không khớp thì chuyển sang Hỏi tài liệu như cũ.
+> **Giọng nói offline**: nút micro trên ô lệnh (chỉ bản Full) — ghi âm trong app, đổi sang 16 kHz PCM, whisper.cpp
+> (`whisper-rs`, CPU, mô hình small 5-bit ~190 MB tải 1 lần vào thư mục dữ liệu app bằng curl, kiểm cỡ + mã ggml)
+> chuyển thành chữ tiếng Việt rồi chạy như gõ. Tự dừng sau 15 giây. macOS: thêm entitlement micro. Verify: intent
+> 47/47 (gồm 8 ca JSON AI xấu/độc), test Rust parse_command với Ollama giả lập, test voice (PCM, lọc "[âm nhạc]",
+> từ chối model hỏng/âm thanh ngắn), whisper.cpp biên dịch được, Playwright micro giả (ghi → chữ → mở đúng công
+> cụ). **Chưa kiểm được** nhận giọng thật (mạng máy ảo chặn tải mô hình) và quyền micro trong WebView mac/Windows.
