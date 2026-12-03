@@ -24,35 +24,36 @@ Có 2 bản `.dmg` khác nhau tùy loại chip Mac. **Mở nhầm bản sẽ kh�
 ## Bước 1. Mở file cài đặt
 
 1. Bấm đúp vào file `.dmg` **đúng loại chip máy bạn** (xem phần trên) vừa nhận.
-2. Một cửa sổ hiện ra → **kéo biểu tượng app vào thư mục Applications** (Ứng dụng).
-3. Xong. Đóng cửa sổ, app đã nằm trong Applications.
+2. Một cửa sổ hiện ra → **kéo biểu tượng BIZZTALK vào thư mục Applications** (Ứng dụng).
+3. Đóng cửa sổ đó và **Eject** (đẩy ra) ổ đĩa BIZZTALK.
+
+> ⚠️ **Đừng mở app ngay trong cửa sổ `.dmg`.** Mở từ đó macOS sẽ báo *"BIZZTALK is damaged and can't be opened. You should eject the disk image"*. Luôn kéo vào Applications rồi mới mở.
 
 ## Bước 2. Mở app lần đầu — ĐỌC KỸ PHẦN NÀY
 
-Đây là bản thử nghiệm **chưa ký chứng chỉ Apple**, nên macOS sẽ chặn lần mở đầu tiên. **Đây là bình thường, không phải app bị lỗi.** Làm theo:
+Đây là bản thử nghiệm **chưa ký chứng chỉ Apple Developer**, nên macOS sẽ chặn lần mở đầu tiên. **Đây là bình thường, không phải app bị lỗi.**
 
-**Cách mở (bắt buộc lần đầu):**
-1. Vào thư mục **Applications**.
-2. **Bấm chuột phải** vào **BIZZTALK** (hoặc giữ phím **Control** rồi bấm).
-3. Chọn **Mở** (Open).
-4. Hộp thoại cảnh báo hiện ra → bấm **Mở** (Open) một lần nữa.
+1. Vào **Applications**, bấm đúp **BIZZTALK**. macOS báo *"Apple could not verify…"* → bấm **Done** (Xong).
+2. Mở **System Settings** (Cài đặt hệ thống) → **Privacy & Security** (Quyền riêng tư & Bảo mật).
+3. Kéo xuống phần **Security** (Bảo mật), thấy dòng *"BIZZTALK was blocked…"* → bấm **Open Anyway** (Vẫn mở), nhập mật khẩu máy nếu được hỏi.
+4. Mở lại BIZZTALK → bấm **Open Anyway** lần cuối.
 
 Từ lần sau, mở bình thường bằng bấm đúp.
 
-## Bước 3. Nếu báo lỗi "app bị hỏng" hoặc "không thể mở"
+> Trên macOS 14 trở về trước có thể dùng cách nhanh hơn: **chuột phải** vào BIZZTALK → **Mở** → **Mở**.
 
-Nếu làm Bước 2 mà vẫn báo *"...bị hỏng và không thể mở"* hoặc *"không thể xác minh nhà phát triển"*, làm như sau:
+## Bước 3. Nếu vẫn báo "bị hỏng" (damaged) hoặc không thấy nút "Open Anyway"
 
-1. Mở ứng dụng **Terminal** (tìm bằng Spotlight: bấm `Cmd + dấu cách`, gõ "Terminal", Enter).
+1. Mở ứng dụng **Terminal** (bấm `Cmd + dấu cách`, gõ "Terminal", Enter).
 2. **Dán nguyên dòng lệnh sau** vào Terminal rồi bấm **Enter**:
 
 ```
 xattr -cr "/Applications/BIZZTALK.app"
 ```
 
-3. Sau khi chạy xong (không báo gì là thành công), **mở lại app** bằng chuột phải → Mở (như Bước 2).
+3. Chạy xong (không báo gì là thành công) → **mở lại app** bằng bấm đúp.
 
-> Lệnh này chỉ gỡ "nhãn cách ly" mà macOS gắn cho file tải từ mạng — hoàn toàn an toàn, không sửa gì trong app.
+> Lệnh này chỉ gỡ "nhãn cách ly" mà macOS gắn cho file tải từ trình duyệt — an toàn, không sửa gì trong app.
 
 ## Bước 4. Cấp quyền đọc thư mục
 

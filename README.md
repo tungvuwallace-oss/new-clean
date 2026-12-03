@@ -1166,3 +1166,12 @@ npm run tauri icon src-tauri/icons/source.png
 > trong Hỏi tài liệu. Sửa các màu sáng viết cứng (banner quyền, ô biểu tượng) cho hợp nền tối.
 > Verify: intent 14/14 câu mẫu, svelte-check 0 lỗi/0 cảnh báo, vite build, cargo check (Lite), soát
 > ảnh chụp mọi màn hình bằng Playwright (không lỗi JS).
+
+> **macOS: sửa lỗi "BIZZTALK is damaged and can't be opened".** Bản build CI chưa ký Apple Developer ID;
+> chữ ký ad-hoc do linker tạo bị mất hiệu lực sau khi Tauri ghép bundle (thêm Info.plist/resources) →
+> Gatekeeper báo "damaged" cho file tải bằng trình duyệt. Thêm `bundle.macOS.signingIdentity = "-"` để
+> Tauri ký ad-hoc LẠI toàn bộ .app ở bước cuối → macOS chuyển sang cảnh báo "Apple could not verify" có nút
+> "Open Anyway" (System Settings → Privacy & Security), không cần Terminal. Hướng dẫn cài đặt cập nhật: kéo
+> vào Applications trước khi mở (mở thẳng trong .dmg cũng báo "damaged"), quy trình Open Anyway của macOS
+> 15, `xattr -cr` làm dự phòng. Muốn mở không cảnh báo: cần tài khoản Apple Developer (99 USD/năm) để ký
+> Developer ID + notarize trong CI. Chưa kiểm trên Mac thật.
