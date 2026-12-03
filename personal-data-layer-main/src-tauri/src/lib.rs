@@ -1,0 +1,3122 @@
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tauri::{Emitter, Manager, State};
+
+mod chunk;
+mod embed;
+mod enrich;
+mod extract;
+mod facts;
+mod scan;
+mod llm;
+mod profile;
+mod store;
+
+use store::{DocMeta, IndexOutcome};
+
+/// Identity of the local Rust core, returned to the UI over the bridge.
+#[derive(Serialize)]
+struct CoreInfo {
+    name: String,
+    version: String,
+}
+
+/// Prove the Rust <-> UI bridge works (from T0).
+#[tauri::command]
+fn ping() -> CoreInfo {
+    CoreInfo {
+        name: "Personal Data Layer Core".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+// ---- T1: session sources -------------------------------------------------
+
+/// A single file the user brought into the session. Metadata only — T1 does
+/// NOT read file contents (that is T2).
+#[derive(Serialize, Clone)]
+struct FileEntry {
+    path: String,
+    name: String,
+    ext: String,
+    kind: String, // "document" | "image" | "audio" | "video"
+    size: u64,
+    modified: Option<u64>, // unix seconds, if readable
+}
+
+/// Result of scanning a folder the user picked.
+#[derive(Serialize)]
+struct FolderScan {
+    path: String,
+    name: String,
+    files: Vec<FileEntry>,
+    truncated: bool, // true if the file cap was reached
+}
+
+/// Map a lowercase extension to the kind of source it is, or None to ignore.
+fn classify(ext: &str) -> Option<&'static str> {
+    match ext {
+        "pdf" | "docx" | "txt" | "md" | "markdown" | "csv" | "xlsx" | "xls" => Some("document"),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tiff" | "tif" | "heic" => Some("image"),
+        "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" => Some("audio"),
+        "mp4" | "mov" | "mkv" | "avi" | "webm" => Some("video"),
+        _ => None,
+    }
+}
+
+fn make_entry(p: &Path) -> Option<FileEntry> {
+    let name = p.file_name()?.to_string_lossy().to_string();
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let kind = classify(&ext)?;
+    let meta = fs::metadata(p).ok();
+    let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    Some(FileEntry {
+        path: p.to_string_lossy().to_string(),
+        name,
+        ext,
+        kind: kind.to_string(),
+        size,
+        modified,
+    })
+}
+
+const MAX_FILES: usize = 10_000;
+
+/// Recursively collect supported files, skipping hidden entries and noise dirs.
+/// Only ever touches the folder the user explicitly picked.
+fn walk(dir: &Path, out: &mut Vec<FileEntry>) {
+    if out.len() >= MAX_FILES {
+        return;
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    for entry in entries.flatten() {
+        if out.len() >= MAX_FILES {
+            return;
+        }
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if fname.starts_with('.') || fname == "node_modules" {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            walk(&path, out);
+        } else if let Some(e) = make_entry(&path) {
+            out.push(e);
+        }
+    }
+}
+
+#[tauri::command(async)]
+fn scan_folder(path: String) -> FolderScan {
+    let p = Path::new(&path);
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.clone());
+    let mut files = Vec::new();
+    walk(p, &mut files);
+    let truncated = files.len() >= MAX_FILES;
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    FolderScan {
+        path: path.clone(),
+        name,
+        files,
+        truncated,
+    }
+}
+
+/// Describe loose files the user added directly (metadata only).
+#[tauri::command(async)]
+fn describe_files(paths: Vec<String>) -> Vec<FileEntry> {
+    paths
+        .iter()
+        .filter_map(|s| make_entry(Path::new(s)))
+        .collect()
+}
+
+/// Classify dropped paths (files vs folders) so the UI can route them:
+/// folders -> scan+add, files -> add as loose sources.
+#[tauri::command(async)]
+fn describe_dropped(paths: Vec<String>) -> Vec<BrowseEntry> {
+    let mut out = Vec::new();
+    for s in &paths {
+        let p = Path::new(s);
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| s.clone());
+        if p.is_dir() {
+            out.push(BrowseEntry {
+                path: s.clone(),
+                name,
+                is_dir: true,
+                kind: None,
+                size: 0,
+            });
+        } else if let Some(entry) = make_entry(p) {
+            out.push(BrowseEntry {
+                path: entry.path,
+                name: entry.name,
+                is_dir: false,
+                kind: Some(entry.kind),
+                size: entry.size,
+            });
+        }
+    }
+    out
+}
+
+// ---- T2: text extraction -------------------------------------------------
+
+/// Extract normalized text blocks (with position locators) from a file.
+/// Corrupt/unreadable files return ok=false with an error, never panic.
+#[tauri::command(async)]
+fn extract_text(path: String) -> extract::Extraction {
+    extract::extract_text(&path)
+}
+
+// ---- T3: chunking + embedding + index ------------------------------------
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Shared app state: the active index DB (swapped per session) and the
+/// (lazily loaded) embedder.
+struct AppState {
+    db: Mutex<Option<rusqlite::Connection>>,
+    embedder: Mutex<Option<embed::Embedder>>,
+    model_dir: PathBuf,
+    indexes_dir: PathBuf,
+    global_db_path: PathBuf,
+    current_session: Mutex<String>,
+    cancel_index: AtomicBool,
+    // The `ollama serve` process Asoka started itself (if any). Kept so we can
+    // shut it down when the app exits. Stays None if Ollama was already running
+    // (the user's own) — we never kill something we didn't start.
+    ollama_child: Mutex<Option<std::process::Child>>,
+}
+
+fn safe_id(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .collect()
+}
+
+/// Build a `Command` whose PATH includes the common Homebrew / system bin dirs.
+///
+/// GUI apps launched from Finder (i.e. the packaged .app/.dmg) get a minimal
+/// PATH that does NOT include `/opt/homebrew/bin` or `/usr/local/bin`, so bare
+/// `Command::new("ollama"|"tesseract"|"pdftoppm")` fails there even when the
+/// tools are installed (it works under `tauri dev` only because that inherits
+/// the shell PATH). Prepending the standard dirs fixes detection in the .dmg.
+pub(crate) fn tool_command(bin: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(bin);
+    // GUI apps launch with a minimal PATH; on macOS, add the usual CLI locations
+    // so tools like `ollama`, `mdfind`, `sysctl` resolve. On Windows/Linux the
+    // default PATH is fine — and Windows uses `;` (not `:`), so we must NOT apply
+    // the Unix-style munging there.
+    #[cfg(target_os = "macos")]
+    {
+        let extra = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+        let path = match std::env::var("PATH") {
+            Ok(p) if !p.is_empty() => format!("{extra}:{p}"),
+            _ => extra.to_string(),
+        };
+        cmd.env("PATH", path);
+    }
+    cmd
+}
+
+/// True if a directory is missing or has no files in it.
+fn dir_is_empty(dir: &Path) -> bool {
+    match std::fs::read_dir(dir) {
+        Ok(mut rd) => rd.next().is_none(),
+        Err(_) => true,
+    }
+}
+
+/// Recursively copy a directory tree (used to seed the bundled model into the
+/// writable app-data cache on first run).
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn doc_meta_of(path: &str) -> Option<DocMeta> {
+    let p = Path::new(path);
+    let name = p.file_name()?.to_string_lossy().to_string();
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let meta = fs::metadata(p).ok()?;
+    let size = meta.len();
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    Some(DocMeta {
+        path: path.to_string(),
+        name,
+        ext,
+        size,
+        mtime,
+    })
+}
+
+#[derive(Serialize)]
+struct IndexReport {
+    indexed: usize,
+    skipped: usize,
+    failed: usize,
+    chunks_added: usize,
+    total_documents: i64,
+    total_chunks: i64,
+    elapsed_ms: u128,
+    cancelled: bool,
+    error: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+struct IndexProgress {
+    done: usize,
+    total: usize,
+}
+
+/// Index the given document paths: extract -> chunk -> embed -> store.
+/// Incremental (unchanged files are skipped); safe to re-run; interruptible
+/// via `cancel_indexing`.
+#[tauri::command(async)]
+fn index_sources(paths: Vec<String>, app: tauri::AppHandle, state: State<AppState>) -> IndexReport {
+    let start = Instant::now();
+    let total = paths.len();
+    let sid = state.current_session.lock().unwrap().clone();
+    state.cancel_index.store(false, Ordering::SeqCst);
+    let mut report = IndexReport {
+        indexed: 0,
+        skipped: 0,
+        failed: 0,
+        chunks_added: 0,
+        total_documents: 0,
+        total_chunks: 0,
+        elapsed_ms: 0,
+        cancelled: false,
+        error: None,
+    };
+
+    // Lazily load the embedding model (first index pays the cost).
+    {
+        let mut guard = state.embedder.lock().unwrap();
+        if guard.is_none() {
+            match embed::Embedder::new(state.model_dir.clone()) {
+                Ok(e) => *guard = Some(e),
+                Err(e) => {
+                    report.error = Some(format!("Không nạp được model embedding: {e}"));
+                    report.elapsed_ms = start.elapsed().as_millis();
+                    return report;
+                }
+            }
+        }
+    }
+
+    let now = now_secs();
+    let mut db_guard = state.db.lock().unwrap();
+    let db = match db_guard.as_mut() {
+        Some(c) => c,
+        None => {
+            report.error = Some("Chưa chọn phiên làm việc".to_string());
+            report.elapsed_ms = start.elapsed().as_millis();
+            return report;
+        }
+    };
+    for (i, path) in paths.iter().enumerate() {
+        if state.cancel_index.load(Ordering::SeqCst) {
+            report.cancelled = true;
+            break;
+        }
+        let _ = app.emit("index-progress", IndexProgress { done: i, total });
+        // Compute metadata first and skip unchanged docs *before* the expensive
+        // extract + embed work — this is what keeps re-indexing cheap.
+        let meta = match doc_meta_of(path) {
+            Some(m) => m,
+            None => {
+                report.failed += 1;
+                continue;
+            }
+        };
+        if store::is_current(db, &meta) {
+            report.skipped += 1;
+            continue;
+        }
+
+        let ex = extract::extract_text(path);
+        if !ex.ok || ex.blocks.is_empty() {
+            report.failed += 1;
+            continue;
+        }
+        let inblocks: Vec<chunk::InBlock> = ex
+            .blocks
+            .iter()
+            .map(|b| chunk::InBlock {
+                text: b.text.clone(),
+                locator: b.locator.clone(),
+                page: b.page,
+            })
+            .collect();
+        let chunks = chunk::chunk_parent_child(&inblocks);
+        if chunks.is_empty() {
+            report.failed += 1;
+            continue;
+        }
+
+        let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
+        let embeddings = {
+            let guard = state.embedder.lock().unwrap();
+            match guard.as_ref().unwrap().embed_passages(&texts) {
+                Ok(e) => e,
+                Err(e) => {
+                    report.error = Some(format!("Lỗi embedding: {e}"));
+                    report.failed += 1;
+                    continue;
+                }
+            }
+        };
+
+        match store::index_document(db, &meta, &chunks, &embeddings, now) {
+            Ok(IndexOutcome::Indexed(n)) => {
+                report.indexed += 1;
+                report.chunks_added += n;
+            }
+            Ok(IndexOutcome::Skipped) => report.skipped += 1,
+            Err(e) => {
+                report.error = Some(format!("Lỗi lưu index: {e}"));
+                report.failed += 1;
+            }
+        }
+        if !sid.is_empty() {
+            if let Some(doc_id) = store::doc_id_by_path(db, path) {
+                let _ = store::link_session_doc(db, &sid, doc_id, now_secs() as i64);
+            }
+        }
+        // Small pause between heavy files to keep the UI responsive.
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+
+    let _ = app.emit("index-progress", IndexProgress { done: total, total });
+    if let Ok((d, c)) = store::stats(db) {
+        report.total_documents = d;
+        report.total_chunks = c;
+    }
+    report.elapsed_ms = start.elapsed().as_millis();
+    report
+}
+
+/// Current (documents, chunks) counts in the active index.
+#[tauri::command(async)]
+fn index_stats(state: State<AppState>) -> (i64, i64) {
+    let sid = state.current_session.lock().unwrap().clone();
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => {
+            if sid.is_empty() {
+                store::stats(db).unwrap_or((0, 0))
+            } else {
+                store::session_stats(db, &sid).unwrap_or((0, 0))
+            }
+        }
+        None => (0, 0),
+    }
+}
+
+// ---- #4: two-phase indexing (text now, embeddings in background) ----------
+
+/// Phase A: extract + chunk + store TEXT (+ FTS) only. Fast; makes keyword
+/// search usable immediately. Embeddings are added later by `embed_pending`.
+#[tauri::command(async)]
+fn index_text(paths: Vec<String>, app: tauri::AppHandle, state: State<AppState>) -> IndexReport {
+    let start = Instant::now();
+    let total = paths.len();
+    let sid = state.current_session.lock().unwrap().clone();
+    state.cancel_index.store(false, Ordering::SeqCst);
+    let mut report = IndexReport {
+        indexed: 0,
+        skipped: 0,
+        failed: 0,
+        chunks_added: 0,
+        total_documents: 0,
+        total_chunks: 0,
+        elapsed_ms: 0,
+        cancelled: false,
+        error: None,
+    };
+
+    let mut db_guard = state.db.lock().unwrap();
+    let db = match db_guard.as_mut() {
+        Some(c) => c,
+        None => {
+            report.error = Some("Chưa chọn phiên làm việc".to_string());
+            return report;
+        }
+    };
+
+    for (i, path) in paths.iter().enumerate() {
+        if state.cancel_index.load(Ordering::SeqCst) {
+            report.cancelled = true;
+            break;
+        }
+        let _ = app.emit("index-progress", IndexProgress { done: i, total });
+        let meta = match doc_meta_of(path) {
+            Some(m) => m,
+            None => {
+                report.failed += 1;
+                continue;
+            }
+        };
+        if store::is_current(db, &meta) {
+            report.skipped += 1;
+            continue;
+        }
+        let ex = extract::extract_text(path);
+        if !ex.ok || ex.blocks.is_empty() {
+            report.failed += 1;
+            continue;
+        }
+        let inblocks: Vec<chunk::InBlock> = ex
+            .blocks
+            .iter()
+            .map(|b| chunk::InBlock {
+                text: b.text.clone(),
+                locator: b.locator.clone(),
+                page: b.page,
+            })
+            .collect();
+        let chunks = chunk::chunk_parent_child(&inblocks);
+        if chunks.is_empty() {
+            report.failed += 1;
+            continue;
+        }
+        match store::index_document_text(db, &meta, &chunks, now_secs()) {
+            Ok(IndexOutcome::Indexed(n)) => {
+                report.indexed += 1;
+                report.chunks_added += n;
+            }
+            Ok(IndexOutcome::Skipped) => report.skipped += 1,
+            Err(e) => {
+                report.error = Some(format!("Lỗi lưu text: {e}"));
+                report.failed += 1;
+            }
+        }
+        // Global model: reference this document from the current session (no-op
+        // duplicate-safe). The document itself is shared across sessions.
+        if !sid.is_empty() {
+            if let Some(doc_id) = store::doc_id_by_path(db, path) {
+                let _ = store::link_session_doc(db, &sid, doc_id, now_secs() as i64);
+            }
+        }
+    }
+    let _ = app.emit("index-progress", IndexProgress { done: total, total });
+    if let Ok((d, c)) = store::stats(db) {
+        report.total_documents = d;
+        report.total_chunks = c;
+    }
+    report.elapsed_ms = start.elapsed().as_millis();
+    report
+}
+
+#[derive(Serialize)]
+struct EmbedStatus {
+    embedded: i64,
+    total: i64,
+    done: bool,
+}
+
+/// Phase B: embed one batch of not-yet-embedded chunks. Call repeatedly until
+/// `done` is true. Keeps each call short so the UI stays responsive.
+#[tauri::command(async)]
+fn embed_pending(state: State<AppState>) -> Result<EmbedStatus, String> {
+    ensure_embedder(&state)?;
+
+    let pending = {
+        let guard = state.db.lock().unwrap();
+        let db = guard.as_ref().ok_or("Chưa chọn phiên làm việc")?;
+        store::pending_chunks(db, 16).map_err(|e| e.to_string())?
+    };
+
+    if pending.is_empty() {
+        let guard = state.db.lock().unwrap();
+        let db = guard.as_ref().ok_or("Chưa chọn phiên làm việc")?;
+        let (embedded, total) = store::embed_progress(db).map_err(|e| e.to_string())?;
+        return Ok(EmbedStatus { embedded, total, done: true });
+    }
+
+    let texts: Vec<String> = pending.iter().map(|(_, t)| t.clone()).collect();
+    let embeddings = {
+        let guard = state.embedder.lock().unwrap();
+        guard.as_ref().unwrap().embed_passages(&texts)?
+    };
+    let items: Vec<(i64, Vec<f32>)> = pending
+        .iter()
+        .map(|(id, _)| *id)
+        .zip(embeddings)
+        .collect();
+
+    let (embedded, total) = {
+        let mut guard = state.db.lock().unwrap();
+        let db = guard.as_mut().ok_or("Chưa chọn phiên làm việc")?;
+        store::add_embeddings(db, &items).map_err(|e| e.to_string())?;
+        store::embed_progress(db).map_err(|e| e.to_string())?
+    };
+    Ok(EmbedStatus { embedded, total, done: false })
+}
+
+// ---- File browser (Finder-style) ----------------------------------------
+
+#[derive(Serialize)]
+struct BrowseEntry {
+    path: String,
+    name: String,
+    is_dir: bool,
+    kind: Option<String>, // for files: document | image | audio | video
+    size: u64,
+}
+
+#[derive(Serialize)]
+struct DirListing {
+    path: String,
+    parent: Option<String>,
+    entries: Vec<BrowseEntry>,
+}
+
+/// List folders + supported files in a directory (for the in-app browser).
+/// Hidden entries and node_modules are skipped; unsupported files are omitted.
+#[tauri::command(async)]
+fn list_dir(path: String) -> Result<DirListing, String> {
+    let p = Path::new(&path);
+    let rd = fs::read_dir(p).map_err(|e| format!("Không đọc được thư mục: {e}"))?;
+    let mut entries = Vec::new();
+    for ent in rd.flatten() {
+        let ep = ent.path();
+        let name = ent.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "node_modules" {
+            continue;
+        }
+        let md = ent.metadata().ok();
+        let is_dir = md.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        if is_dir {
+            entries.push(BrowseEntry {
+                path: ep.to_string_lossy().to_string(),
+                name,
+                is_dir: true,
+                kind: None,
+                size: 0,
+            });
+        } else {
+            let ext = ep
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if let Some(kind) = classify(&ext) {
+                entries.push(BrowseEntry {
+                    path: ep.to_string_lossy().to_string(),
+                    name,
+                    is_dir: false,
+                    kind: Some(kind.to_string()),
+                    size: md.as_ref().map(|m| m.len()).unwrap_or(0),
+                });
+            }
+        }
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let parent = p.parent().map(|pp| pp.to_string_lossy().to_string());
+    Ok(DirListing {
+        path,
+        parent,
+        entries,
+    })
+}
+
+/// Common starting points (Home, Desktop, Documents, Downloads) that exist.
+#[tauri::command(async)]
+fn browse_roots(app: tauri::AppHandle) -> Vec<BrowseEntry> {
+    let mut roots = Vec::new();
+    if let Ok(home) = app.path().home_dir() {
+        let candidates = [
+            ("Nhà", home.clone()),
+            ("Desktop", home.join("Desktop")),
+            ("Documents", home.join("Documents")),
+            ("Downloads", home.join("Downloads")),
+        ];
+        for (label, path) in candidates {
+            if path.is_dir() {
+                roots.push(BrowseEntry {
+                    path: path.to_string_lossy().to_string(),
+                    name: label.to_string(),
+                    is_dir: true,
+                    kind: None,
+                    size: 0,
+                });
+            }
+        }
+    }
+    roots
+}
+
+// ---- Dọn dẹp (Cleaner) ---------------------------------------------------
+
+#[derive(Serialize, Clone)]
+struct FileMeta {
+    path: String,
+    name: String,
+    size: u64,
+    #[serde(default)]
+    mtime: i64, // unix seconds; 0 if unknown
+}
+
+/// Recursively scan a folder for files (metadata only — light). Skips hidden
+/// entries and node_modules; capped to avoid runaway scans.
+#[tauri::command(async)]
+fn scan_files_deep(path: String) -> Result<Vec<FileMeta>, String> {
+    let mut out: Vec<FileMeta> = Vec::new();
+    let mut stack = vec![PathBuf::from(&path)];
+    let cap = 20000usize;
+    while let Some(dir) = stack.pop() {
+        if out.len() >= cap {
+            break;
+        }
+        let rd = match fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            let name = ent.file_name().to_string_lossy().to_string();
+            let md = match ent.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if md.is_dir() {
+                // Don't recurse into hidden dirs or node_modules (heavy/irrelevant).
+                if name.starts_with('.') || name == "node_modules" {
+                    continue;
+                }
+                stack.push(p);
+            } else {
+                // Include files even if hidden (so junk like .DS_Store is found),
+                // but skip nothing here — the frontend categorizes.
+                let mtime = md
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                out.push(FileMeta {
+                    path: p.to_string_lossy().to_string(),
+                    name,
+                    size: md.len(),
+                    mtime,
+                });
+                if out.len() >= cap {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Fast content fingerprint (size + first/last 64KB) to confirm duplicates
+/// without reading whole large files.
+#[tauri::command(async)]
+fn file_hash(path: String) -> Result<String, String> {
+    use std::hash::{Hash, Hasher};
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = fs::File::open(&path).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    len.hash(&mut hasher);
+    let mut buf = vec![0u8; 65536];
+    let n = f.read(&mut buf).unwrap_or(0);
+    buf[..n].hash(&mut hasher);
+    if len > 131072 {
+        let _ = f.seek(SeekFrom::End(-65536));
+        let n2 = f.read(&mut buf).unwrap_or(0);
+        buf[..n2].hash(&mut hasher);
+    }
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// Move files to the OS Trash (recoverable — never a hard delete).
+#[derive(Serialize)]
+struct TrashResult {
+    moved: Vec<String>,
+    failed: Vec<TrashFailure>,
+}
+
+#[derive(Serialize)]
+struct TrashFailure {
+    path: String,
+    error: String,
+}
+
+/// Move files to the OS trash, REPORTING per-file outcomes. Returns which paths
+/// were actually trashed and which failed (with the reason) — so the UI only
+/// removes truly-trashed files and can surface failures (e.g. macOS Full Disk
+/// Access not granted). Previously errors were swallowed, which made files
+/// vanish from the list while still sitting on disk.
+#[tauri::command(async)]
+fn move_to_trash(paths: Vec<String>) -> TrashResult {
+    let mut moved = Vec::new();
+    let mut failed = Vec::new();
+    for p in paths {
+        match trash::delete(&p) {
+            Ok(_) => moved.push(p),
+            Err(e) => failed.push(TrashFailure { path: p, error: e.to_string() }),
+        }
+    }
+    TrashResult { moved, failed }
+}
+
+/// Canary check: can we list the OS-protected folders (Desktop/Documents/
+/// Downloads)? On macOS these require user consent (TCC) — a denied app
+/// gets a silent empty result from mdfind with no error, so this canary is
+/// how we detect it. On Windows this is essentially always true (no
+/// equivalent blanket restriction), so the banner naturally stays hidden.
+#[tauri::command(async)]
+fn check_disk_access(app: tauri::AppHandle) -> bool {
+    let home = match app.path().home_dir() {
+        Ok(h) => h,
+        Err(_) => return true,
+    };
+    for d in ["Desktop", "Documents", "Downloads"] {
+        let p = home.join(d);
+        if p.is_dir() && std::fs::read_dir(&p).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Spotlight (`mdfind`) query → user files only.
+fn spotlight_query(query: &str, limit: usize) -> Vec<String> {
+    let is_user_file = |l: &&str| -> bool {
+        l.starts_with("/Users/")
+            && !l.contains("/Library/")
+            && !l.contains("/.Trash/")
+            && !l.contains("/.")
+    };
+    let run = |q: &str| -> Vec<String> {
+        crate::tool_command("mdfind")
+            .arg(q)
+            .output()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .filter(is_user_file)
+                    .take(limit)
+                    .map(|s| s.to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut hits = run(query);
+    if hits.is_empty() {
+        let esc = query.replace('\'', "\\'");
+        hits = run(&format!("kMDItemDisplayName == '*{esc}*'c"));
+    }
+    hits
+}
+
+/// Fallback for when Spotlight is disabled / hasn't indexed the home folder:
+/// walk the home directory and match files by NAME against the query tokens.
+/// Metadata-only, budget-capped, skips heavy/hidden dirs.
+/// True if a filename matches a query token. Tokens of 3+ chars match as a
+/// substring; short tokens (e.g. Vietnamese 2-char syllables) must match a whole
+/// word, so "vi" (from "tử vi") no longer matches "VISA".
+fn filename_token_matches(lname: &str, token: &str) -> bool {
+    if token.chars().count() >= 3 {
+        lname.contains(token)
+    } else {
+        lname.split(|c: char| !c.is_alphanumeric()).any(|w| w == token)
+    }
+}
+
+fn walk_filename_search(app: &tauri::AppHandle, query: &str, limit: usize) -> Vec<String> {
+    let home = match app.path().home_dir() {
+        Ok(h) => h,
+        Err(_) => return Vec::new(),
+    };
+    let tokens: Vec<String> = query
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.chars().count() >= 2)
+        .map(|s| s.to_string())
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let skip = ["Library", "node_modules", "Applications", ".Trash"];
+    // Collect candidates with how many distinct query tokens each filename
+    // matches, then return the best-matching files first (a file matching 3
+    // tokens ranks above one matching 1) — kills spurious single-token hits.
+    let mut scored: Vec<(usize, String)> = Vec::new();
+    let mut stack = vec![home];
+    let mut budget = 40000i32;
+    let cand_cap = 400usize;
+    while let Some(dir) = stack.pop() {
+        if scored.len() >= cand_cap || budget <= 0 {
+            break;
+        }
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        for ent in rd.flatten() {
+            budget -= 1;
+            if budget <= 0 {
+                break;
+            }
+            let name = ent.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || skip.contains(&name.as_str()) {
+                continue;
+            }
+            let md = match ent.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            if md.is_dir() {
+                stack.push(ent.path());
+            } else {
+                let lname = name.to_lowercase();
+                let count = tokens.iter().filter(|t| filename_token_matches(&lname, t)).count();
+                if count > 0 {
+                    scored.push((count, ent.path().to_string_lossy().to_string()));
+                    if scored.len() >= cand_cap {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().take(limit).map(|(_, p)| p).collect()
+}
+
+/// Find files anywhere in the user's space: Spotlight first (fast, searches
+/// contents too), falling back to a filename walk if Spotlight returns nothing
+/// (e.g. Spotlight indexing disabled on this Mac).
+fn mdfind(app: &tauri::AppHandle, query: &str, limit: usize) -> Vec<String> {
+    let hits = spotlight_query(query, limit);
+    if !hits.is_empty() {
+        hits
+    } else {
+        walk_filename_search(app, query, limit)
+    }
+}
+
+/// Whole-machine file search via macOS Spotlight (`mdfind`) — searches names
+/// AND contents the OS already indexed, across the disk, without us indexing
+/// anything. Keyword-based (not semantic).
+#[tauri::command(async)]
+fn spotlight_search(query: String, app: tauri::AppHandle) -> Result<Vec<FileMeta>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut files = Vec::new();
+    for line in mdfind(&app, q, 50) {
+        let p = Path::new(&line);
+        if let Some(name) = p.file_name() {
+            let size = p.metadata().map(|m| m.len()).unwrap_or(0);
+            let mtime = p
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            files.push(FileMeta {
+                path: line.clone(),
+                name: name.to_string_lossy().to_string(),
+                size,
+                mtime,
+            });
+        }
+    }
+    Ok(files)
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let mut dot = 0.0;
+    let mut na = 0.0;
+    let mut nb = 0.0;
+    for i in 0..a.len().min(b.len()) {
+        dot += a[i] * b[i];
+        na += a[i] * a[i];
+        nb += b[i] * b[i];
+    }
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na.sqrt() * nb.sqrt())
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct MachineSource {
+    path: String,
+    name: String,
+    locator: String,
+    text: String,
+}
+#[derive(Serialize)]
+struct MachineAnswer {
+    answer: String,
+    sources: Vec<MachineSource>,
+}
+
+/// Whole-machine AI Q&A: Spotlight finds relevant files → we read only those
+/// on demand → embed & pick the best passages → LLM answers grounded on them.
+/// No pre-indexing of the disk (feasible on light hardware).
+#[tauri::command(async)]
+fn machine_answer(
+    query: String,
+    model: String,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<MachineAnswer, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(MachineAnswer { answer: String::new(), sources: Vec::new() });    }
+
+    // Personalization: prepend the user's profile (role + preferred style) to the
+    // LLM prompt so answers fit them. Empty when no profile is set.
+    let personalization = {
+        let g = state.db.lock().unwrap();
+        g.as_ref()
+            .map(|db| profile::load_profile(db).to_prompt_context())
+            .unwrap_or_default()
+    };
+
+    // 1) Turn the natural-language question into search keywords (Spotlight
+    //    needs keywords, not a full sentence), then Spotlight → candidate files.
+    use std::collections::HashSet;
+    let mut queries = vec![q.to_string()];
+    if let Ok(variants) = llm::rewrite(q, &model) {
+        for v in variants {
+            if !queries.contains(&v) {
+                queries.push(v);
+            }
+        }
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut paths: Vec<String> = Vec::new();
+    for query in queries.iter().take(4) {
+        for p in mdfind(&app, query, 6) {
+            if seen.insert(p.clone()) {
+                paths.push(p);
+            }
+            if paths.len() >= 8 {
+                break;
+            }
+        }
+        if paths.len() >= 8 {
+            break;
+        }
+    }
+    if paths.is_empty() {
+        return Ok(MachineAnswer {
+            answer: "Không tìm thấy file nào liên quan trên máy.".to_string(),
+            sources: Vec::new(),
+        });
+    }
+
+    // 2) Read + chunk only the top few files (on demand, bounded).
+    let mut cand: Vec<MachineSource> = Vec::new();
+    for path in paths.iter().take(5) {
+        let ex = extract::extract_text(path);
+        if !ex.ok || ex.blocks.is_empty() {
+            continue;
+        }
+        let name = Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.clone());
+        let inblocks: Vec<chunk::InBlock> = ex
+            .blocks
+            .iter()
+            .map(|b| chunk::InBlock {
+                text: b.text.clone(),
+                locator: b.locator.clone(),
+                page: b.page,
+            })
+            .collect();
+        for c in chunk::chunk_blocks(&inblocks).into_iter().take(20) {
+            cand.push(MachineSource {
+                path: path.clone(),
+                name: name.clone(),
+                locator: c.locator,
+                text: c.text,
+            });
+            if cand.len() >= 80 {
+                break;
+            }
+        }
+        if cand.len() >= 80 {
+            break;
+        }
+    }
+    if cand.is_empty() {
+        return Ok(MachineAnswer {
+            answer: "Tìm thấy file nhưng không đọc được nội dung để trả lời.".to_string(),
+            sources: Vec::new(),
+        });
+    }
+
+    // Drop duplicate passages (same file+locator, or same leading text) so the
+    // same chunk can't fill several source slots.
+    let cand = {
+        let mut seen_key: HashSet<String> = HashSet::new();
+        let mut out: Vec<MachineSource> = Vec::new();
+        for c in cand.into_iter() {
+            let tkey: String = c.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let tkey: String = tkey.chars().take(120).collect::<String>().to_lowercase();
+            let key = format!("{}|{}|{}", c.name, c.locator, tkey);
+            if seen_key.insert(key) {
+                out.push(c);
+            }
+        }
+        out
+    };
+
+    // 3) Embed query + candidate passages → pick the most relevant.
+    ensure_embedder(&state)?;
+    let (qemb, embs) = {
+        let guard = state.embedder.lock().unwrap();
+        let e = guard.as_ref().unwrap();
+        let qemb = e.embed_query(q)?;
+        let texts: Vec<String> = cand.iter().map(|c| c.text.clone()).collect();
+        let embs = e.embed_passages(&texts)?;
+        (qemb, embs)
+    };
+    let mut scored: Vec<(f32, usize)> = embs
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (cosine(&qemb, e), i))
+        .collect();
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // Diverse selection: pass 1 takes the best passage from each DISTINCT file
+    // (so an "all documents" question sees many files, not one); pass 2 fills
+    // the remaining slots with the next best-scored passages.
+    const TOP_N: usize = 8;
+    let mut top: Vec<usize> = Vec::new();
+    let mut files_used: HashSet<String> = HashSet::new();
+    for (_, i) in scored.iter() {
+        if top.len() >= TOP_N {
+            break;
+        }
+        if files_used.insert(cand[*i].name.clone()) {
+            top.push(*i);
+        }
+    }
+    if top.len() < TOP_N {
+        let chosen: HashSet<usize> = top.iter().cloned().collect();
+        for (_, i) in scored.iter() {
+            if top.len() >= TOP_N {
+                break;
+            }
+            if !chosen.contains(i) {
+                top.push(*i);
+            }
+        }
+    }
+
+    // 4) Grounded LLM answer on the chosen passages.
+    let contexts: Vec<llm::ContextItem> = top
+        .iter()
+        .map(|&i| llm::ContextItem {
+            text: cand[i].text.clone(),
+            source: format!("{} · {}", cand[i].name, cand[i].locator),
+        })
+        .collect();
+    let answer = llm::answer(q, &model, &contexts, &personalization, "")?;
+    let sources: Vec<MachineSource> = top.iter().map(|&i| cand[i].clone()).collect();
+    Ok(MachineAnswer { answer, sources })
+}
+
+/// Request the current indexing pass to stop after the in-flight file.
+#[tauri::command]
+fn cancel_indexing(state: State<AppState>) {
+    state.cancel_index.store(true, Ordering::SeqCst);
+}
+
+/// Count how many of the given paths are indexable documents (for a
+/// pre-confirmation prompt before a large indexing job starts).
+#[tauri::command]
+fn count_documents(paths: Vec<String>) -> usize {
+    paths
+        .iter()
+        .filter(|p| {
+            Path::new(p)
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .and_then(|ext| classify(&ext))
+                .map(|k| k == "document")
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+/// Ollama status + downloaded models.
+#[tauri::command(async)]
+fn ollama_status() -> llm::OllamaStatus {
+    llm::status()
+}
+
+/// A snapshot of what this machine can do, used to route features and pick
+/// models/chunking. Tiers: 0 = file search only, 1 = local AI (small model),
+/// 2 = local AI (larger model / topic clustering), 3 = server (Graph RAG).
+#[derive(Clone, Serialize)]
+struct Capability {
+    ram_gb: u32,
+    cpu_cores: u32,
+    tier: u8,
+    class: String, // "low" | "mid" | "high"
+    // signals
+    ollama_running: bool,
+    ollama_installed: bool,
+    models: Vec<String>,
+    ocr_ready: bool,
+    server_configured: bool,
+    // recommended defaults (user may override)
+    suggested_model: String,
+    // feature flags (recommendations)
+    can_ai: bool,
+    can_overview: bool,
+    can_topic_sort: bool,
+    can_graph: bool,
+}
+
+fn ram_class(ram: u32) -> &'static str {
+    if ram == 0 {
+        "low"
+    } else if ram < 8 {
+        "low"
+    } else if ram < 16 {
+        // 8GB machines: mid hardware but treated as "low" tier for heavy AI —
+        // per project decision, 8GB gets small-model tier-1, not 7B/graph.
+        "mid"
+    } else {
+        "high"
+    }
+}
+
+/// Pick a sensible default model for the machine's RAM (only among installed
+/// ones when possible; otherwise the name we'd suggest downloading).
+fn suggest_model(ram: u32, installed: &[String]) -> String {
+    let want = if ram == 0 || ram < 8 {
+        "qwen2.5:1.5b"
+    } else if ram < 16 {
+        "qwen3:4b"
+    } else {
+        "qwen2.5:7b"
+    };
+    // Prefer an installed model near the target; else the target name.
+    if installed.iter().any(|m| m == want) {
+        return want.to_string();
+    }
+    if let Some(m) = installed.first() {
+        return m.clone();
+    }
+    want.to_string()
+}
+
+#[tauri::command(async)]
+fn capability() -> Capability {
+    let ram = system_ram_gb();
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1);
+    let st = llm::status();
+    let ollama_installed = st.running || llm::binary_installed();
+    let ocr_ready = enrich::status().2;
+    let server_configured = false; // C2 seam — no server tier yet.
+
+    let class = ram_class(ram).to_string();
+    let has_model = !st.models.is_empty();
+    let can_ai = st.running && has_model;
+
+    // Tier from the strongest available capability.
+    let tier: u8 = if server_configured {
+        3
+    } else if can_ai && class == "high" {
+        2
+    } else if can_ai {
+        1
+    } else {
+        0
+    };
+
+    Capability {
+        ram_gb: ram,
+        cpu_cores,
+        tier,
+        class,
+        ollama_running: st.running,
+        ollama_installed,
+        models: st.models.clone(),
+        ocr_ready,
+        server_configured,
+        suggested_model: suggest_model(ram, &st.models),
+        can_ai,
+        can_overview: can_ai, // summaries need a local model
+        can_topic_sort: can_ai, // clustering names need a model
+        can_graph: server_configured, // Graph RAG is a server-tier feature
+    }
+}
+
+/// Total physical RAM in gigabytes (rounded), for suggesting a model size.
+/// Returns 0 if it can't be determined.
+#[tauri::command(async)]
+fn system_ram_gb() -> u32 {
+    // macOS: `sysctl -n hw.memsize`. Windows: PowerShell CIM query. Linux: /proc.
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = tool_command("sysctl").arg("-n").arg("hw.memsize").output() {
+            if let Ok(s) = String::from_utf8(out.stdout) {
+                if let Ok(bytes) = s.trim().parse::<u64>() {
+                    return ((bytes as f64) / 1_073_741_824.0).round() as u32;
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // PowerShell is present on all supported Windows; CIM avoids the deprecated wmic.
+        if let Ok(out) = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+            ])
+            .output()
+        {
+            if let Ok(s) = String::from_utf8(out.stdout) {
+                if let Ok(bytes) = s.trim().parse::<u64>() {
+                    return ((bytes as f64) / 1_073_741_824.0).round() as u32;
+                }
+            }
+        }
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    {
+        if let Ok(s) = std::fs::read_to_string("/proc/meminfo") {
+            for line in s.lines() {
+                if let Some(kb) = line.strip_prefix("MemTotal:") {
+                    if let Some(num) = kb.trim().split_whitespace().next() {
+                        if let Ok(kb) = num.parse::<u64>() {
+                            return ((kb as f64) / 1_048_576.0).round() as u32;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Whether the `ollama` binary is installed (even if not running yet).
+#[tauri::command(async)]
+fn ollama_binary_status() -> bool {
+    llm::binary_installed()
+}
+
+/// Pull an Ollama model, streaming progress to the frontend via
+/// `ollama-pull-progress` events (see `onOllamaPullProgress`).
+#[tauri::command(async)]
+fn ollama_pull(model: String, app: tauri::AppHandle) -> Result<(), String> {
+    llm::pull_model(&model, &app)
+}
+
+/// Locate the `ollama` CLI binary inside Asoka's managed runtime dir (if set up).
+// ---- Managed Ollama runtime (no GUI; user never sees or manages Ollama) ------
+
+/// Recursively find a file named `name` under `dir`.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn walk_for(dir: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if let Some(f) = walk_for(&p, name) {
+                return Some(f);
+            }
+        } else if p.file_name().map(|n| n == name).unwrap_or(false) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Extract a .zip into `dest` using the bundled `zip` crate (Windows: the Ollama
+/// Windows build is a flat zip of exe + dlls, so no symlink/bundle concerns).
+#[cfg(target_os = "windows")]
+fn extract_zip(zip_path: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    let file = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    for i in 0..archive.len() {
+        let mut f = archive.by_index(i).map_err(|e| e.to_string())?;
+        let outpath = match f.enclosed_name() {
+            Some(p) => dest.join(p),
+            None => continue,
+        };
+        if f.name().ends_with('/') {
+            std::fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
+        } else {
+            if let Some(parent) = outpath.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            let mut out = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Spawn `ollama serve` detached and wait until the local API answers. On Windows
+/// we suppress the console window so nothing flashes on screen.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn spawn_and_wait_serve(app: &tauri::AppHandle, bin: &std::path::Path) -> bool {
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(bin);
+    cmd.arg("serve")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .stdin(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+    }
+    // Keep the handle so we can stop THIS server (the one we started) on exit.
+    if let Ok(child) = cmd.spawn() {
+        if let Some(state) = app.try_state::<AppState>() {
+            *state.ollama_child.lock().unwrap() = Some(child);
+        }
+    }
+    for _ in 0..40 {
+        if llm::status().running {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    llm::status().running
+}
+
+/// Locate the `ollama` binary inside Asoka's managed runtime dir (if set up).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn ollama_runtime_binary(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    let root = app.path().app_data_dir().ok()?.join("ollama-runtime");
+    #[cfg(target_os = "windows")]
+    {
+        let exe = root.join("ollama.exe");
+        if exe.exists() {
+            return Some(exe);
+        }
+        return walk_for(&root, "ollama.exe");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for c in [
+            root.join("Ollama.app/Contents/Resources/ollama"),
+            root.join("Ollama.app/Contents/MacOS/ollama"),
+        ] {
+            if c.exists() {
+                return Some(c);
+            }
+        }
+        walk_for(&root, "ollama")
+    }
+}
+
+/// Find ANY usable `ollama` binary: Asoka's managed runtime first, then a system
+/// install (PATH / common locations). Lets Asoka start `ollama serve` for a user
+/// who already has Ollama but never launched it — no Terminal needed.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn find_any_ollama_binary(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    if let Some(b) = ollama_runtime_binary(app) {
+        return Some(b);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = tool_command("which").arg("ollama").output() {
+            if out.status.success() {
+                let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !p.is_empty() && std::path::Path::new(&p).exists() {
+                    return Some(std::path::PathBuf::from(p));
+                }
+            }
+        }
+        let home = std::env::var("HOME").unwrap_or_default();
+        let candidates = [
+            "/opt/homebrew/bin/ollama".to_string(),
+            "/usr/local/bin/ollama".to_string(),
+            "/Applications/Ollama.app/Contents/Resources/ollama".to_string(),
+            "/Applications/Ollama.app/Contents/MacOS/ollama".to_string(),
+            format!("{home}/Applications/Ollama.app/Contents/Resources/ollama"),
+            format!("{home}/Applications/Ollama.app/Contents/MacOS/ollama"),
+        ];
+        for c in candidates {
+            let p = std::path::PathBuf::from(&c);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // `where ollama` (PATH). CREATE_NO_WINDOW so no console flashes.
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            if let Ok(out) = std::process::Command::new("where")
+                .arg("ollama")
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+            {
+                if out.status.success() {
+                    if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
+                        let p = std::path::PathBuf::from(first.trim());
+                        if p.exists() {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+        // Common install locations (the Windows installer puts it here).
+        let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+        let pf = std::env::var("ProgramFiles").unwrap_or_default();
+        let candidates = [
+            format!("{local}\\Programs\\Ollama\\ollama.exe"),
+            format!("{pf}\\Ollama\\ollama.exe"),
+        ];
+        for c in candidates {
+            let p = std::path::PathBuf::from(&c);
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// Best-effort total download size (MB) via `curl -sIL` (macOS + Win10 1803+).
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn curl_content_length_mb(url: &str) -> u64 {
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-sIL", url]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut mb = 0u64;
+    if let Ok(o) = cmd.output() {
+        for line in String::from_utf8_lossy(&o.stdout).to_lowercase().lines() {
+            if let Some(v) = line.strip_prefix("content-length:") {
+                if let Ok(b) = v.trim().parse::<u64>() {
+                    mb = b / 1024 / 1024;
+                }
+            }
+        }
+    }
+    mb
+}
+
+/// Download `url` to `dest` with `curl`, polling file size for progress via `on_mb`.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn curl_download<F: Fn(u64)>(url: &str, dest: &std::path::Path, on_mb: F) -> Result<(), String> {
+    let _ = std::fs::remove_file(dest);
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-L", "--fail", "-s", "-o"]).arg(dest).arg(url);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Không chạy được curl: {e}"))?;
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => {
+                if !status.success() {
+                    return Err("Tải thất bại (kiểm tra mạng)".to_string());
+                }
+                return Ok(());
+            }
+            None => {
+                let mb = std::fs::metadata(dest).map(|m| m.len() / 1024 / 1024).unwrap_or(0);
+                on_mb(mb);
+                std::thread::sleep(std::time::Duration::from_millis(600));
+            }
+        }
+    }
+}
+
+/// First-time setup of the Ollama RUNTIME on macOS (download .app zip, extract
+/// with ditto, run `ollama serve` headless from app-data).
+///
+/// License note: Ollama is MIT-licensed. We download at runtime from the official
+/// source rather than bundling the binary — the safest path.
+#[cfg(target_os = "macos")]
+#[tauri::command(async)]
+fn setup_ollama_runtime(app: tauri::AppHandle) -> Result<(), String> {
+    use std::process::Command;
+    let emit = |stage: &str, completed_mb: u64, total_mb: u64, error: Option<String>| {
+        let _ = app.emit(
+            "ollama-install-progress",
+            llm::InstallProgress { stage: stage.to_string(), completed_mb, total_mb, error },
+        );
+    };
+
+    if llm::status().running {
+        emit("done", 0, 0, None);
+        return Ok(());
+    }
+    if let Some(bin) = find_any_ollama_binary(&app) {
+        emit("starting", 0, 0, None);
+        if spawn_and_wait_serve(&app, &bin) {
+            emit("done", 0, 0, None);
+            return Ok(());
+        }
+    }
+
+    let url = "https://ollama.com/download/Ollama-darwin.zip";
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let runtime_dir = data_dir.join("ollama-runtime");
+    let tmp = std::env::temp_dir();
+    let zip_path = tmp.join("Asoka-Ollama-darwin.zip");
+    let extract_dir = tmp.join("asoka_ollama_extract");
+
+    let total_mb = curl_content_length_mb(url);
+    emit("downloading", 0, total_mb, None);
+    if let Err(m) = curl_download(url, &zip_path, |mb| emit("downloading", mb, total_mb, None)) {
+        emit("error", 0, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+
+    emit("extracting", total_mb, total_mb, None);
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    std::fs::create_dir_all(&extract_dir).map_err(|e| e.to_string())?;
+    let st = Command::new("ditto").arg("-xk").arg(&zip_path).arg(&extract_dir).status()
+        .map_err(|e| format!("Giải nén lỗi: {e}"))?;
+    if !st.success() {
+        let m = "Giải nén Ollama thất bại".to_string();
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+    let src_app = extract_dir.join("Ollama.app");
+    if !src_app.exists() {
+        let m = "Không thấy Ollama.app sau giải nén".to_string();
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+
+    emit("installing", total_mb, total_mb, None);
+    std::fs::create_dir_all(&runtime_dir).map_err(|e| e.to_string())?;
+    let dst_app = runtime_dir.join("Ollama.app");
+    let _ = std::fs::remove_dir_all(&dst_app);
+    let st = Command::new("ditto").arg(&src_app).arg(&dst_app).status()
+        .map_err(|e| format!("Sao chép runtime lỗi: {e}"))?;
+    if !st.success() {
+        let m = "Thiết lập runtime thất bại".to_string();
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+    let _ = std::fs::remove_dir_all(&extract_dir);
+    let _ = std::fs::remove_file(&zip_path);
+
+    emit("starting", total_mb, total_mb, None);
+    let bin = ollama_runtime_binary(&app)
+        .ok_or_else(|| "Không tìm thấy binary ollama trong runtime".to_string())?;
+    spawn_and_wait_serve(&app, &bin);
+    emit("done", total_mb, total_mb, None);
+    Ok(())
+}
+
+/// First-time setup of the Ollama RUNTIME on Windows (download the official
+/// windows zip, extract exe + dlls into app-data, run `ollama.exe serve` hidden).
+#[cfg(target_os = "windows")]
+#[tauri::command(async)]
+fn setup_ollama_runtime(app: tauri::AppHandle) -> Result<(), String> {
+    let emit = |stage: &str, completed_mb: u64, total_mb: u64, error: Option<String>| {
+        let _ = app.emit(
+            "ollama-install-progress",
+            llm::InstallProgress { stage: stage.to_string(), completed_mb, total_mb, error },
+        );
+    };
+
+    if llm::status().running {
+        emit("done", 0, 0, None);
+        return Ok(());
+    }
+    if let Some(bin) = find_any_ollama_binary(&app) {
+        emit("starting", 0, 0, None);
+        if spawn_and_wait_serve(&app, &bin) {
+            emit("done", 0, 0, None);
+            return Ok(());
+        }
+    }
+
+    let url = "https://ollama.com/download/ollama-windows-amd64.zip";
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let runtime_dir = data_dir.join("ollama-runtime");
+    let tmp = std::env::temp_dir();
+    let zip_path = tmp.join("Asoka-ollama-windows.zip");
+
+    let total_mb = curl_content_length_mb(url);
+    emit("downloading", 0, total_mb, None);
+    if let Err(m) = curl_download(url, &zip_path, |mb| emit("downloading", mb, total_mb, None)) {
+        emit("error", 0, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+
+    emit("extracting", total_mb, total_mb, None);
+    let _ = std::fs::remove_dir_all(&runtime_dir);
+    if let Err(m) = extract_zip(&zip_path, &runtime_dir) {
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
+    let _ = std::fs::remove_file(&zip_path);
+
+    emit("starting", total_mb, total_mb, None);
+    let bin = ollama_runtime_binary(&app)
+        .ok_or_else(|| "Không tìm thấy ollama.exe trong runtime".to_string())?;
+    spawn_and_wait_serve(&app, &bin);
+    emit("done", total_mb, total_mb, None);
+    Ok(())
+}
+
+/// The current OS, so the frontend can hide platform-specific UI (e.g. the macOS
+/// Full Disk Access shortcut on Windows).
+#[tauri::command(async)]
+fn os_platform() -> String {
+    #[cfg(target_os = "macos")]
+    { "macos".to_string() }
+    #[cfg(target_os = "windows")]
+    { "windows".to_string() }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+    { "linux".to_string() }
+}
+
+/// On launch (or when AI is needed): start the server if it's down — managed
+/// runtime OR an existing system install. Saves the user from any Terminal.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[tauri::command(async)]
+fn start_ollama_runtime(app: tauri::AppHandle) -> bool {
+    if llm::status().running {
+        return true;
+    }
+    if let Some(bin) = find_any_ollama_binary(&app) {
+        return spawn_and_wait_serve(&app, &bin);
+    }
+    false
+}
+
+// Linux (and any other OS): auto-setup not supported; app still runs without AI.
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+#[tauri::command(async)]
+fn setup_ollama_runtime(_app: tauri::AppHandle) -> Result<(), String> {
+    Err("Tự thiết lập AI hiện hỗ trợ macOS và Windows.".to_string())
+}
+#[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+#[tauri::command(async)]
+fn start_ollama_runtime(_app: tauri::AppHandle) -> bool {
+    false
+}
+
+
+/// Grounded answer over retrieved chunks (provided by the caller).
+#[tauri::command(async)]
+fn ollama_answer(
+    query: String,
+    model: String,
+    contexts: Vec<llm::ContextItem>,
+    history: Option<String>,
+    state: State<AppState>,
+) -> Result<String, String> {
+    let personalization = {
+        let g = state.db.lock().unwrap();
+        g.as_ref()
+            .map(|db| profile::load_profile(db).to_prompt_context())
+            .unwrap_or_default()
+    };
+    llm::answer(&query, &model, &contexts, &personalization, &history.unwrap_or_default())
+}
+
+/// Expand a question into a few search queries (incl. English) for better recall.
+#[tauri::command(async)]
+fn ollama_rewrite(query: String, model: String) -> Result<Vec<String>, String> {
+    llm::rewrite(&query, &model)
+}
+
+/// Summarize document text (grounded, Vietnamese).
+#[tauri::command(async)]
+fn ollama_summarize(text: String, model: String) -> Result<String, String> {
+    llm::summarize(&text, &model)
+}
+
+/// Suggest starter questions from the user's file names.
+#[tauri::command(async)]
+fn ollama_suggest(context: String, model: String) -> Result<Vec<String>, String> {
+    llm::suggest(&context, &model)
+}
+
+/// How many documents in the active index were built by an older pipeline
+/// (and will be re-indexed in the background).
+#[tauri::command(async)]
+fn pipeline_outdated(state: State<AppState>) -> i64 {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => store::outdated_count(db).unwrap_or(0),
+        None => 0,
+    }
+}
+
+#[derive(Serialize)]
+struct SummaryDocDto {
+    doc_id: i64,
+    path: String,
+    name: String,
+}
+
+/// Documents in the active index that still need a document-level summary.
+#[tauri::command(async)]
+fn docs_needing_summary(state: State<AppState>) -> Vec<SummaryDocDto> {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => store::docs_needing_summary(db)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|d| SummaryDocDto { doc_id: d.doc_id, path: d.path, name: d.name })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Embed a document summary and store it in the Summary Index (called in the
+/// background after indexing; summary text is produced by the frontend LLM).
+#[tauri::command(async)]
+fn save_doc_summary(doc_id: i64, summary: String, state: State<AppState>) -> Result<(), String> {
+    ensure_embedder(&state)?;
+    let emb = {
+        let guard = state.embedder.lock().unwrap();
+        let e = guard.as_ref().ok_or("Embedder chưa sẵn sàng")?;
+        e.embed_passages(&[summary.clone()])?
+            .into_iter()
+            .next()
+            .ok_or("Không tạo được embedding tóm tắt")?
+    };
+    let db_guard = state.db.lock().unwrap();
+    let db = db_guard.as_ref().ok_or("Chưa chọn phiên")?;
+    let hash = store::doc_hash(db, doc_id).unwrap_or_default();
+    store::save_summary(db, doc_id, &summary, &hash, &emb, now_secs() as i64)
+        .map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct SummaryHitDto {
+    path: String,
+    name: String,
+    summary: String,
+}
+
+/// Search the Summary Index for the document summaries most relevant to a query.
+#[tauri::command(async)]
+fn summary_search(query: String, k: Option<usize>, scope: Option<String>, state: State<AppState>) -> Vec<SummaryHitDto> {
+    if ensure_embedder(&state).is_err() {
+        return Vec::new();
+    }
+    let scope = scope.unwrap_or_else(|| "session".to_string());
+    let qemb = {
+        let guard = state.embedder.lock().unwrap();
+        match guard.as_ref().and_then(|e| e.embed_query(&query).ok()) {
+            Some(q) => q,
+            None => return Vec::new(),
+        }
+    };
+    let db_guard = state.db.lock().unwrap();
+    match db_guard.as_ref() {
+        Some(db) => {
+            let allow = scope_filter(db, &state, &scope);
+            let want = k.unwrap_or(6);
+            let fetch = if allow.is_some() { want * 6 + 12 } else { want };
+            store::summary_search(db, &qemb, fetch)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
+                .take(want)
+                .map(|h| SummaryHitDto { path: h.path, name: h.name, summary: h.summary })
+                .collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+#[derive(Serialize)]
+struct FactHitDto {
+    value_text: String,
+    value_num: Option<f64>,
+    currency: Option<String>,
+    fact_type: String,
+    doc_path: String,
+    doc_name: String,
+    page: Option<i64>,
+    snippet: String,
+}
+
+/// FACT query: retrieve the chunks most relevant to `query`, then return the
+/// facts (money/date/contract_no/percent) attached to exactly those chunks —
+/// each with document + page for citation. Values come from regex-extracted
+/// evidence, never from an LLM guess. Works with Ollama OFF.
+#[tauri::command(async)]
+fn query_facts(query: String, fact_type: Option<String>, scope: Option<String>, state: State<AppState>) -> Result<Vec<FactHitDto>, String> {
+    let ft = fact_type.unwrap_or_else(|| "money".to_string());
+    let scope = scope.unwrap_or_else(|| "session".to_string());
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    ensure_embedder(&state)?;
+    let qemb = {
+        let guard = state.embedder.lock().unwrap();
+        guard.as_ref().unwrap().embed_query(q)?
+    };
+    let db_guard = state.db.lock().unwrap();
+    let db = match db_guard.as_ref() {
+        Some(c) => c,
+        None => return Err("Chưa mở được chỉ mục".to_string()),
+    };
+    let allow = scope_filter(db, &state, &scope);
+    // Retrieve evidence chunks, honoring scope isolation, then pull facts.
+    let hits: Vec<SearchHit> = retrieve_scored(db, &qemb, q, 120)
+        .into_iter()
+        .map(|(_, h)| h)
+        .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
+        .take(40)
+        .collect();
+    let chunk_ids: Vec<i64> = hits.iter().map(|h| h.chunk_id).collect();
+    let rows = store::facts_for_chunks(db, &chunk_ids, &ft).map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|f| {
+            let snippet: String = f.chunk_text.chars().take(160).collect();
+            FactHitDto {
+                value_text: f.value_text,
+                value_num: f.value_num,
+                currency: f.currency,
+                fact_type: f.fact_type,
+                doc_path: f.doc_path,
+                doc_name: f.doc_name,
+                page: f.page,
+                snippet,
+            }
+        })
+        .collect())
+}
+
+/// C3 status: (provider id, label, available) for the active media enricher.
+#[tauri::command(async)]
+fn ocr_status() -> (String, String, bool) {
+    enrich::status()
+}
+
+/// T8/C3: whether audio-video transcription is available (Phase 1: false).
+#[tauri::command]
+fn av_status() -> bool {
+    enrich::av_available()
+}
+
+/// T6: compare 2–4 documents (grounded via C1). Reads + samples each file,
+/// then asks the model for common points + per-file differences with citations.
+#[tauri::command(async)]
+fn compare_files(paths: Vec<String>, model: String) -> Result<String, String> {
+    if paths.len() < 2 {
+        return Err("Cần ít nhất 2 file để so sánh".to_string());
+    }
+    let mut docs: Vec<(String, String)> = Vec::new();
+    for p in paths.iter().take(4) {
+        let ex = extract::extract_text(p);
+        if !ex.ok || ex.blocks.is_empty() {
+            continue;
+        }
+        let name = Path::new(p)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| p.clone());
+        // Sample text spread across the document, capped.
+        let blocks = &ex.blocks;
+        let step = (blocks.len() / 8).max(1);
+        let mut text = String::new();
+        let mut i = 0;
+        while i < blocks.len() && text.chars().count() < 2500 {
+            text.push_str(&blocks[i].text);
+            text.push('\n');
+            i += step;
+        }
+        docs.push((name, text));
+    }
+    if docs.len() < 2 {
+        return Err("Không đọc được đủ 2 file để so sánh (file lỗi hoặc không có chữ).".to_string());
+    }
+    llm::compare(&docs, &model)
+}
+
+#[derive(Serialize)]
+struct CleanupCountsDto {
+    orphan: i64,
+    failed: i64,
+    missing: i64,
+}
+
+/// Counts of removable index data: orphan (folder unwatched + not in a session),
+/// failed (unreadable files), missing (deleted on disk — kept for restore).
+#[tauri::command(async)]
+fn cleanup_counts(state: State<AppState>) -> CleanupCountsDto {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => {
+            let c = store::cleanup_counts(db).unwrap_or(store::CleanupCounts { orphan: 0, failed: 0, missing: 0 });
+            CleanupCountsDto { orphan: c.orphan, failed: c.failed, missing: c.missing }
+        }
+        None => CleanupCountsDto { orphan: 0, failed: 0, missing: 0 },
+    }
+}
+
+/// Purge one cleanup group permanently. kind: "orphan" | "failed" | "missing".
+/// Never removes files that belong to a session. Returns how many were removed.
+#[tauri::command(async)]
+fn cleanup_purge(kind: String, state: State<AppState>) -> Result<usize, String> {
+    let guard = state.db.lock().unwrap();
+    let db = match guard.as_ref() {
+        Some(c) => c,
+        None => return Ok(0),
+    };
+    let n = match kind.as_str() {
+        "orphan" => store::cleanup_orphans(db),
+        "failed" => store::cleanup_failed(db),
+        "missing" => store::cleanup_missing(db),
+        _ => return Err("nhóm không hợp lệ".to_string()),
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+#[derive(Serialize)]
+struct TopicDoc {
+    id: i64,
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+struct TopicGroup {
+    id: i64,
+    label: String,
+    docs: Vec<TopicDoc>,
+}
+
+#[derive(Serialize)]
+struct IndexStatusDto {
+    indexed: i64,
+    pending: i64,
+}
+
+/// Whether the first-run onboarding has been completed (meta flag). Safe to call
+/// before anything is set up.
+#[tauri::command(async)]
+fn is_onboarded(state: State<AppState>) -> bool {
+    let guard = state.db.lock().unwrap();
+    guard
+        .as_ref()
+        .map(|db| store::meta_get(db, "onboarded").as_deref() == Some("1"))
+        .unwrap_or(false)
+}
+
+/// Mark onboarding complete. Only sets a flag — never touches the Global Index,
+/// embeddings, sessions or files.
+#[tauri::command(async)]
+fn set_onboarded(state: State<AppState>) -> Result<(), String> {
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        store::meta_set(db, "onboarded", "1").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Get the user profile (local cache; server source of truth when available).
+#[tauri::command(async)]
+fn get_profile(state: State<AppState>) -> profile::UserProfile {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => profile::load_profile(db),
+        None => profile::UserProfile::default(),
+    }
+}
+
+/// Save the user profile (writes local cache; pushes to server when available).
+#[tauri::command(async)]
+fn set_profile(profile: profile::UserProfile, state: State<AppState>) -> Result<(), String> {
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        profile::save_profile(db, &profile).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Content-indexing progress, for status banners. pending = files still queued.
+#[tauri::command(async)]
+fn index_progress(state: State<AppState>) -> IndexStatusDto {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => {
+            let (indexed, pending) = store::index_progress(db).unwrap_or((0, 0));
+            IndexStatusDto { indexed, pending }
+        }
+        None => IndexStatusDto { indexed: 0, pending: 0 },
+    }
+}
+
+#[derive(Serialize)]
+struct RootProgressDto {
+    path: String,
+    done: i64,
+    total: i64,
+}
+
+#[tauri::command(async)]
+fn watch_root_progress(state: State<AppState>) -> Vec<RootProgressDto> {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => store::watch_root_progress(db)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(path, done, total)| RootProgressDto { path, done, total })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Re-cluster all indexed documents into topics (view layer). Returns the
+/// number of topics created. Safe: never moves/renames files, never duplicates
+/// documents — only builds a topic→document mapping over the Global Index.
+#[tauri::command(async)]
+fn rebuild_topics(state: State<AppState>) -> Result<usize, String> {
+    let guard = state.db.lock().unwrap();
+    let db = match guard.as_ref() {
+        Some(c) => c,
+        None => return Ok(0),
+    };
+    let n = store::rebuild_topics(db, now_secs() as i64).map_err(|e| e.to_string())?;
+
+    // If Ollama is up, give each topic a nicer, grounded name (C1). On any
+    // failure we keep the extractive keyword label, so this never blocks.
+    let status = llm::status();
+    if status.running {
+        if let Some(model) = status.models.first().cloned() {
+            let ids = store::all_topic_ids(db).unwrap_or_default();
+            for id in ids {
+                if let Ok(ctx) = store::topic_label_context(db, id) {
+                    if !ctx.trim().is_empty() {
+                        if let Ok(label) = llm::label_topic(&ctx, &model) {
+                            let _ = store::set_topic_label(db, id, &label);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Current topic view: topics with their member documents (indexed only).
+#[tauri::command(async)]
+fn topic_view(state: State<AppState>) -> Vec<TopicGroup> {
+    let guard = state.db.lock().unwrap();
+    let db = match guard.as_ref() {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    let topics = store::topic_view(db).unwrap_or_default();
+    let mut out = Vec::new();
+    for t in topics {
+        let names = store::doc_names(db, &t.doc_ids).unwrap_or_default();
+        let docs = names
+            .into_iter()
+            .map(|(id, name, path)| TopicDoc { id, name, path })
+            .collect();
+        out.push(TopicGroup { id: t.id, label: t.label, docs });
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct SortProposalItem {
+    doc_id: i64,
+    name: String,
+    path: String,
+    topic: String,
+}
+
+/// Propose a topic sort for indexed files under `folder`. Returns items with a
+/// suggested topic each (single best). Touches nothing on disk.
+#[tauri::command(async)]
+fn propose_folder_sort(folder: String, state: State<AppState>) -> Vec<SortProposalItem> {
+    let guard = state.db.lock().unwrap();
+    let db = match guard.as_ref() {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    let mut items: Vec<SortProposalItem> = store::propose_folder_sort(db, &folder)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| SortProposalItem { doc_id: s.doc_id, name: s.name, path: s.path, topic: s.topic })
+        .collect();
+
+    // If Ollama is up, give each cluster a nicer, grounded folder name (C1),
+    // then strip accents so it's a safe folder name. Fallback = extractive label.
+    let status = llm::status();
+    if status.running {
+        if let Some(model) = status.models.first().cloned() {
+            use std::collections::HashMap;
+            // group file names by current (extractive) topic
+            let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+            for it in &items {
+                groups.entry(it.topic.clone()).or_default().push(it.name.clone());
+            }
+            let mut rename: HashMap<String, String> = HashMap::new();
+            for (topic, names) in groups {
+                let ctx = names.join("\n");
+                if let Ok(label) = llm::label_topic(&ctx, &model) {
+                    let safe = store::ascii_folder_name(&label);
+                    if !safe.is_empty() {
+                        rename.insert(topic, safe);
+                    }
+                }
+            }
+            for it in items.iter_mut() {
+                if let Some(new_name) = rename.get(&it.topic) {
+                    it.topic = new_name.clone();
+                }
+            }
+        }
+    }
+    items
+}
+
+#[derive(serde::Deserialize)]
+struct MovePlan {
+    from: String,
+    to: String,
+}
+
+#[derive(Serialize, serde::Deserialize)]
+struct MoveDone {
+    from: String,
+    to: String,
+}
+
+/// Apply a sort plan: move each file to `<folder>/<Topic>/<name>`. Never
+/// overwrites (adds " (2)" on collision), creates topic folders as needed,
+/// writes an undo log to disk. Returns the moves actually performed. Only files
+/// in the plan are touched. `folder` bounds the operation (paths must be inside).
+#[tauri::command(async)]
+fn apply_folder_sort(folder: String, plan: Vec<MovePlan>) -> Result<Vec<MoveDone>, String> {
+    use std::path::{Path, PathBuf};
+    let root = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+    let mut done: Vec<MoveDone> = Vec::new();
+    for m in &plan {
+        // Safety: source and destination must be inside the chosen folder.
+        let from = Path::new(&m.from);
+        let to = Path::new(&m.to);
+        let from_ok = from.canonicalize().map(|p| p.starts_with(&root)).unwrap_or(false);
+        let to_inside = to.starts_with(&root);
+        if !from_ok || !to_inside {
+            continue; // skip anything outside the scope
+        }
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // Avoid overwrite.
+        let mut dest = PathBuf::from(&m.to);
+        if dest.exists() {
+            let parent = dest.parent().unwrap().to_path_buf();
+            let stem = dest
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let ext = dest
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+            let mut i = 2;
+            loop {
+                let cand = parent.join(format!("{} ({}){}", stem, i, ext));
+                if !cand.exists() {
+                    dest = cand;
+                    break;
+                }
+                i += 1;
+            }
+        }
+        if std::fs::rename(&m.from, &dest).is_ok() {
+            done.push(MoveDone { from: m.from.clone(), to: dest.to_string_lossy().to_string() });
+        }
+    }
+    // Write undo log inside the folder.
+    let log_path = root.join(".asoka-sort-undo.json");
+    if let Ok(json) = serde_json::to_string(&done) {
+        let _ = std::fs::write(&log_path, json);
+    }
+    Ok(done)
+}
+
+/// Undo the last sort in `folder` using its undo log — moves every file back to
+/// its original path. Removes the log afterwards. Returns how many were restored.
+#[tauri::command(async)]
+fn undo_folder_sort(folder: String) -> Result<usize, String> {
+    use std::path::Path;
+    let root = std::fs::canonicalize(&folder).map_err(|e| e.to_string())?;
+    let log_path = root.join(".asoka-sort-undo.json");
+    let data = std::fs::read_to_string(&log_path).map_err(|_| "Không tìm thấy nhật ký hoàn tác".to_string())?;
+    let moves: Vec<MoveDone> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for m in moves.iter().rev() {
+        if let Some(parent) = Path::new(&m.from).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::rename(&m.to, &m.from).is_ok() {
+            n += 1;
+        }
+    }
+    let _ = std::fs::remove_file(&log_path);
+    Ok(n)
+}
+
+/// Whether a folder has a pending sort-undo log (so the UI can offer Undo).
+#[tauri::command(async)]
+fn has_sort_undo(folder: String) -> bool {
+    std::fs::canonicalize(&folder)
+        .map(|r| r.join(".asoka-sort-undo.json").exists())
+        .unwrap_or(false)
+}
+
+/// Best-effort available RAM in MB (free + inactive pages), for the background
+/// indexer's Resource Guard. macOS: parse `vm_stat`. Returns None if unknown —
+/// callers then rely on pacing + the frontend pausing during active AI use.
+fn available_ram_mb() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = tool_command("vm_stat").output().ok()?;
+        let s = String::from_utf8(out.stdout).ok()?;
+        let mut page_size: u64 = 4096;
+        let mut free: u64 = 0;
+        let mut inactive: u64 = 0;
+        for line in s.lines() {
+            if let Some(idx) = line.find("page size of") {
+                if let Some(n) = line[idx..].split_whitespace().nth(3) {
+                    if let Ok(v) = n.parse::<u64>() {
+                        page_size = v;
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("Pages free:") {
+                free = rest.trim().trim_end_matches('.').parse().unwrap_or(0);
+            } else if let Some(rest) = line.strip_prefix("Pages inactive:") {
+                inactive = rest.trim().trim_end_matches('.').parse().unwrap_or(0);
+            }
+        }
+        if free + inactive > 0 {
+            return Some((free + inactive) * page_size / (1024 * 1024));
+        }
+        None
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[derive(Serialize)]
+struct WorkerTick {
+    processed: bool,
+    path: Option<String>,
+    remaining: i64,
+    paused: Option<String>, // "ram" if the Resource Guard held off
+}
+
+/// Index ONE discovered file (extract → chunk → embed → store, status→indexed),
+/// then report remaining. Called repeatedly by the frontend worker loop, which
+/// paces the calls and pauses during active AI use. Resource Guard: if available
+/// RAM is low, skips this tick (paused="ram") so the app stays responsive on 8GB.
+#[tauri::command(async)]
+fn index_next_discovered(state: State<AppState>) -> WorkerTick {
+    // Resource Guard — hold off when free memory is tight.
+    if let Some(avail) = available_ram_mb() {
+        if avail < 1000 {
+            let remaining = {
+                let g = state.db.lock().unwrap();
+                g.as_ref().map(|db| store::discovered_count(db).unwrap_or(0)).unwrap_or(0)
+            };
+            return WorkerTick { processed: false, path: None, remaining, paused: Some("ram".into()) };
+        }
+    }
+    // Pick the next discovered file.
+    let path = {
+        let g = state.db.lock().unwrap();
+        g.as_ref().and_then(|db| store::next_discovered(db))
+    };
+    let path = match path {
+        Some(p) => p,
+        None => {
+            return WorkerTick { processed: false, path: None, remaining: 0, paused: None };
+        }
+    };
+
+
+    // Office lock/temp files (~$foo.docx) are binary junk that hangs parsers —
+    // mark failed instantly instead of trying to extract (belt-and-suspenders;
+    // the scanner also skips them now).
+    let fname = std::path::Path::new(&path)
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if fname.starts_with("~$") || fname.starts_with('~') || fname.starts_with(".~") {
+        let g = state.db.lock().unwrap();
+        if let Some(db) = g.as_ref() {
+            let _ = store::mark_doc_status(db, &path, "failed");
+        }
+        let remaining = g.as_ref().map(|db| store::discovered_count(db).unwrap_or(0)).unwrap_or(0);
+        return WorkerTick { processed: false, path: Some(path), remaining, paused: None };
+    }
+
+    // Mark as 'indexing' BEFORE heavy work so a file that hangs/crashes the app
+    // isn't retried forever (it stays 'indexing', out of the 'discovered' queue).
+    {
+        let g = state.db.lock().unwrap();
+        if let Some(db) = g.as_ref() {
+            let _ = store::mark_doc_status(db, &path, "indexing");
+        }
+    }
+
+    // Fast extraction — NO OCR. Images / scanned PDFs are deferred so one slow
+    // OCR file can't stall the background queue (they index via sessions).
+    let ex = extract::extract_text_fast(&path);
+    if !ex.ok || ex.blocks.is_empty() {
+        // Can't read quickly → mark so we don't retry. 'needs_ocr' for image/scan,
+        // 'failed' otherwise. Either way it leaves the discovered queue.
+        let status = {
+            let e = ex.error.clone().unwrap_or_default();
+            if e.contains("OCR") { "needs_ocr" } else { "failed" }
+        };
+        let g = state.db.lock().unwrap();
+        let remaining = if let Some(db) = g.as_ref() {
+            let _ = store::mark_doc_status(db, &path, status);
+            store::discovered_count(db).unwrap_or(0)
+        } else {
+            0
+        };
+        drop(g);
+        return WorkerTick { processed: false, path: Some(path), remaining, paused: None };
+    }
+
+    let inblocks: Vec<chunk::InBlock> = ex
+        .blocks
+        .iter()
+        .map(|b| chunk::InBlock { text: b.text.clone(), locator: b.locator.clone(), page: b.page })
+        .collect();
+    let chunks = chunk::chunk_parent_child(&inblocks);
+
+    // Embed passages.
+    if ensure_embedder(&state).is_err() {
+        let g = state.db.lock().unwrap();
+        if let Some(db) = g.as_ref() {
+            let _ = store::mark_doc_status(db, &path, "discovered"); // retry later
+        }
+        let remaining = g.as_ref().map(|db| store::discovered_count(db).unwrap_or(0)).unwrap_or(0);
+        return WorkerTick { processed: false, path: Some(path), remaining, paused: Some("model".into()) };
+    }
+    let embeddings = {
+        let guard = state.embedder.lock().unwrap();
+        let e = match guard.as_ref() {
+            Some(e) => e,
+            None => {
+                drop(guard);
+                let g = state.db.lock().unwrap();
+                if let Some(db) = g.as_ref() {
+                    let _ = store::mark_doc_status(db, &path, "discovered");
+                }
+                return WorkerTick { processed: false, path: Some(path), remaining: 0, paused: Some("model".into()) };
+            }
+        };
+        let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
+        match e.embed_passages(&texts) {
+            Ok(v) => v,
+            Err(_) => {
+                drop(guard);
+                let g = state.db.lock().unwrap();
+                if let Some(db) = g.as_ref() {
+                    let _ = store::mark_doc_status(db, &path, "discovered");
+                }
+                return WorkerTick { processed: false, path: Some(path), remaining: 0, paused: None };
+            }
+        }
+    };
+
+    // Store (index_document sets status='indexed', extracts facts, commits vectors).
+    let meta = match doc_meta_of(&path) {
+        Some(m) => m,
+        None => return WorkerTick { processed: false, path: Some(path), remaining: 0, paused: None },
+    };
+    {
+        let mut g = state.db.lock().unwrap();
+        if let Some(db) = g.as_mut() {
+            let _ = store::index_document(db, &meta, &chunks, &embeddings, now_secs());
+        }
+    }
+    let remaining = {
+        let g = state.db.lock().unwrap();
+        g.as_ref().map(|db| store::discovered_count(db).unwrap_or(0)).unwrap_or(0)
+    };
+    WorkerTick { processed: true, path: Some(path), remaining, paused: None }
+}
+
+/// Scan all enabled watched folders and record file metadata (status
+/// 'discovered' / 'skipped_large'). Metadata-first: reads NO file content — that
+/// is the background Worker's job (Step 3). Returns how many files are now
+/// pending content indexing. Light enough to run on app open + on adding a root.
+#[tauri::command(async)]
+fn scan_watch_roots(state: State<AppState>) -> i64 {
+    let ram = system_ram_gb();
+    let policy = scan::IndexPolicy::for_ram(ram);
+    // Collect enabled roots.
+    let roots: Vec<String> = {
+        let guard = state.db.lock().unwrap();
+        match guard.as_ref() {
+            Some(db) => store::list_watch_roots(db)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|w| w.enabled)
+                .map(|w| w.path)
+                .collect(),
+            None => Vec::new(),
+        }
+    };
+    let now = now_secs() as i64;
+    // NOTE: no automatic purge here. Removing index data must be explicit (via
+    // the Cleanup UI). Auto-purging on scan risked wiping everything when
+    // watch_roots was empty. Removing a specific folder still purges that
+    // folder's queue in remove_watch_root (a deliberate user action).
+    for root in &roots {
+        let mut found = Vec::new();
+        scan::scan_root(root, policy, &mut found);
+        let guard = state.db.lock().unwrap();
+        if let Some(db) = guard.as_ref() {
+            for d in &found {
+                let _ = store::upsert_discovered(
+                    db, &d.path, &d.name, &d.ext, d.size, d.mtime, root, d.oversized, now,
+                );
+            }
+        }
+    }
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        // Reconciliation: files deleted on disk → 'missing' (data kept, hidden
+        // from search). Restore of reappeared files is handled during upsert.
+        let _ = store::mark_missing_absent(db);
+    }
+    drop(guard);
+    let guard2 = state.db.lock().unwrap();
+    guard2.as_ref().map(|db| store::discovered_count(db).unwrap_or(0)).unwrap_or(0)
+}
+
+#[derive(Serialize)]
+struct FileNameHitDto {
+    path: String,
+    name: String,
+    status: String,
+}
+
+/// Filename/path search over the index — includes `discovered` files (shown with
+/// an "indexing" state) but NOT their content. Content/vector retrieval is
+/// unaffected: discovered files have no chunks, so they never leak into semantic
+/// results until fully indexed.
+#[tauri::command(async)]
+fn filename_index_search(query: String, limit: Option<usize>, state: State<AppState>) -> Vec<FileNameHitDto> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => store::search_filenames(db, q, limit.unwrap_or(20))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|h| FileNameHitDto { path: h.path, name: h.name, status: h.status })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+#[derive(Serialize)]
+struct WatchRootDto {
+    path: String,
+    name: String,
+    enabled: bool,
+}
+
+/// List the folders the app watches for background indexing (Step 2).
+#[tauri::command(async)]
+fn list_watch_roots(state: State<AppState>) -> Vec<WatchRootDto> {
+    let guard = state.db.lock().unwrap();
+    match guard.as_ref() {
+        Some(db) => store::list_watch_roots(db)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| {
+                let name = std::path::Path::new(&w.path)
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| w.path.clone());
+                WatchRootDto { path: w.path, name, enabled: w.enabled }
+            })
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
+/// Suggested default watched folders for this machine (Documents/Desktop/
+/// Downloads), each with whether it's already added. Pictures/Movies are off by
+/// default (heavy, mostly non-text) per the design.
+#[tauri::command(async)]
+fn suggested_watch_roots(app: tauri::AppHandle, state: State<AppState>) -> Vec<WatchRootDto> {
+    let existing: std::collections::HashSet<String> = {
+        let guard = state.db.lock().unwrap();
+        guard
+            .as_ref()
+            .map(|db| {
+                store::list_watch_roots(db)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|w| w.path)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    if let Ok(home) = app.path().home_dir() {
+        for (label, sub) in [("Documents", "Documents"), ("Desktop", "Desktop"), ("Downloads", "Downloads")] {
+            let p = home.join(sub);
+            if p.is_dir() {
+                let path = p.to_string_lossy().to_string();
+                let enabled = existing.contains(&path);
+                out.push(WatchRootDto { path, name: label.to_string(), enabled });
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command(async)]
+fn add_watch_root(path: String, state: State<AppState>) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Ok(());
+    }
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        store::add_watch_root(db, &path, now_secs() as i64).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn remove_watch_root(path: String, state: State<AppState>) -> Result<(), String> {
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        store::remove_watch_root(db, &path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn set_watch_root_enabled(path: String, enabled: bool, state: State<AppState>) -> Result<(), String> {
+    let guard = state.db.lock().unwrap();
+    if let Some(db) = guard.as_ref() {
+        store::set_watch_root_enabled(db, &path, enabled).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Reconcile a session's references from the frontend's authoritative path list.
+/// Links every path that already exists in the global index to this session, and
+/// drops references to paths no longer in the session. Fast (no indexing) — makes
+/// already-indexed files immediately searchable in-session even if linking at
+/// index time drifted. Files not yet in the global index are handled by runIndex.
+#[tauri::command(async)]
+fn sync_session_refs(session_id: String, paths: Vec<String>, state: State<AppState>) -> Result<(), String> {
+    let sid = safe_id(&session_id);
+    if sid.is_empty() {
+        return Ok(());
+    }
+    let db_guard = state.db.lock().unwrap();
+    let db = match db_guard.as_ref() {
+        Some(c) => c,
+        None => return Ok(()),
+    };
+    let now = now_secs() as i64;
+    // Desired doc_ids = those of the session's paths that exist in global.
+    let mut desired = std::collections::HashSet::new();
+    for p in &paths {
+        if let Some(doc_id) = store::doc_id_by_path(db, p) {
+            let _ = store::link_session_doc(db, &sid, doc_id, now);
+            desired.insert(doc_id);
+        }
+    }
+    // Drop stale references (files removed from the session).
+    if let Ok(existing) = store::session_doc_ids(db, &sid) {
+        for doc_id in existing {
+            if !desired.contains(&doc_id) {
+                let _ = store::unlink_session_doc(db, &sid, doc_id);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Set the session the UI is currently viewing.
+#[tauri::command(async)]
+fn activate_index(session_id: String, state: State<AppState>) -> Result<(), String> {
+    let id = safe_id(&session_id);
+    if id.is_empty() {
+        return Err("id phiên không hợp lệ".to_string());
+    }
+    *state.current_session.lock().unwrap() = id;
+    Ok(())
+}
+
+/// "Delete a session's index" now means: drop the session's REFERENCES. The
+/// documents (and their chunks/vectors) remain in the global index for other
+/// sessions and whole-machine search (orphans kept by design).
+#[tauri::command(async)]
+fn delete_index(session_id: String, state: State<AppState>) -> Result<(), String> {
+    let id = safe_id(&session_id);
+    if id.is_empty() {
+        return Ok(());
+    }
+    {
+        let guard = state.db.lock().unwrap();
+        if let Some(db) = guard.as_ref() {
+            let _ = db.execute("DELETE FROM session_documents WHERE session_id = ?1", [&id]);
+        }
+    }
+    for suffix in ["", "-wal", "-shm"] {
+        let p = state.indexes_dir.join(format!("{id}.db{suffix}"));
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+// ---- T4: semantic search -------------------------------------------------
+
+fn ensure_embedder(state: &State<AppState>) -> Result<(), String> {
+    let mut guard = state.embedder.lock().unwrap();
+    if guard.is_none() {
+        let e = embed::Embedder::new(state.model_dir.clone())?;
+        *guard = Some(e);
+    }
+    Ok(())
+}
+
+/// Common Vietnamese/English function words that add noise to keyword search.
+/// Dropping them lets rare, meaningful terms (names, places) dominate ranking.
+fn is_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        // Vietnamese
+        "tìm" | "tôi" | "mình" | "bạn" | "file" | "tệp" | "tài" | "liệu" | "về" | "của"
+            | "cho" | "là" | "và" | "các" | "những" | "một" | "này" | "đó" | "có" | "được"
+            | "trong" | "với" | "hay" | "hoặc" | "nào" | "gì" | "ở" | "trên" | "dưới" | "ra"
+            | "cái" | "sự" | "thì" | "mà" | "để" | "khi" | "từ" | "theo" | "giúp" | "hãy"
+            // English
+            | "the" | "a" | "an" | "of" | "for" | "to" | "in" | "on" | "and" | "or" | "is"
+            | "are" | "my" | "me" | "find" | "about" | "with" | "this" | "that"
+            | "please" | "show"
+    )
+}
+
+/// Build a safe FTS5 MATCH query. Stopwords are dropped so meaningful terms
+/// dominate; each remaining term gets a prefix wildcard for partial matches.
+/// Falls back to all tokens if everything was a stopword.
+fn build_fts_query(q: &str) -> String {
+    let tokens: Vec<String> = q
+        .split_whitespace()
+        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let meaningful: Vec<&String> = tokens.iter().filter(|w| !is_stopword(w) && w.len() >= 2).collect();
+    let chosen: Vec<&String> = if meaningful.is_empty() { tokens.iter().collect() } else { meaningful };
+    chosen
+        .iter()
+        .map(|w| format!("\"{}\"*", w)) // prefix match for partial words
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+#[derive(Serialize)]
+struct SearchHit {
+    chunk_id: i64,
+    doc_id: i64,
+    doc_path: String,
+    doc_name: String,
+    locator: String,
+    page: Option<u32>,
+    text: String,
+    parent_text: String,
+    from_vector: bool,
+    from_keyword: bool,
+}
+
+/// RRF-fused retrieval on one index connection → (score, hit), ranked.
+fn retrieve_scored(
+    db: &rusqlite::Connection,
+    qemb: &[f32],
+    q: &str,
+    limit: usize,
+) -> Vec<(f64, SearchHit)> {
+    use std::collections::{HashMap, HashSet};
+    let vec_hits = store::knn(db, qemb, 20).unwrap_or_default();
+    let fts_q = build_fts_query(q);
+    let fts_hits = if fts_q.is_empty() {
+        Vec::new()
+    } else {
+        store::fts_search(db, &fts_q, 20).unwrap_or_default()
+    };
+    let k = 60.0f64;
+    // Weight semantic (vector) higher than keyword. Keyword matches on common
+    // Vietnamese content words ("hồ sơ", "nộp") otherwise inflate semantically
+    // unrelated docs (e.g. a tax form matching a university-application query).
+    const VEC_W: f64 = 1.0;
+    const KW_W: f64 = 0.5;
+    let mut score: HashMap<i64, f64> = HashMap::new();
+    let mut from_vec: HashSet<i64> = HashSet::new();
+    let mut from_kw: HashSet<i64> = HashSet::new();
+    for (rank, (id, _)) in vec_hits.iter().enumerate() {
+        *score.entry(*id).or_insert(0.0) += VEC_W / (k + rank as f64 + 1.0);
+        from_vec.insert(*id);
+    }
+    for (rank, id) in fts_hits.iter().enumerate() {
+        *score.entry(*id).or_insert(0.0) += KW_W / (k + rank as f64 + 1.0);
+        from_kw.insert(*id);
+    }
+    // Co-occurrence boost: a doc found by BOTH semantic and keyword search is far
+    // more likely genuinely relevant than one found by only one signal.
+    for id in from_vec.intersection(&from_kw) {
+        if let Some(s) = score.get_mut(id) {
+            *s *= 1.5;
+        }
+    }
+    let mut ranked: Vec<(i64, f64)> = score.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.truncate(limit);
+    // Relevance floor: drop the weak tail (matches far below the best hit). Keeps
+    // results focused on genuinely relevant docs instead of a long noisy list,
+    // and gives the LLM cleaner context. The top hit always survives.
+    if let Some(&(_, top)) = ranked.first() {
+        if top > 0.0 {
+            let floor = top * 0.35;
+            ranked.retain(|(_, s)| *s >= floor);
+        }
+    }
+    // Hide 'missing' documents (deleted on disk) from results — their data is
+    // kept for restore/cleanup but they shouldn't surface in search.
+    let missing: std::collections::HashSet<i64> =
+        store::missing_doc_ids(db).unwrap_or_default().into_iter().collect();
+    let mut out = Vec::new();
+    for (id, sc) in ranked {
+        if let Ok(Some(d)) = store::chunk_detail(db, id) {
+            if missing.contains(&d.doc_id) {
+                continue;
+            }
+            out.push((
+                sc,
+                SearchHit {
+                    chunk_id: id,
+                    doc_id: d.doc_id,
+                    doc_path: d.doc_path,
+                    doc_name: d.doc_name,
+                    locator: d.locator,
+                    page: d.page,
+                    text: d.text,
+                    parent_text: d.parent_text,
+                    from_vector: from_vec.contains(&id),
+                    from_keyword: from_kw.contains(&id),
+                },
+            ));
+        }
+    }
+    out
+}
+
+/// Resolve the doc_id filter for a scope. Returns None for whole-index search
+/// (no filter), or Some(set) restricting results to the current session's docs.
+/// scope: "whole" → None; anything else (default) → current session's docs.
+fn scope_filter(db: &rusqlite::Connection, state: &State<AppState>, scope: &str) -> Option<std::collections::HashSet<i64>> {
+    if scope == "whole" {
+        return None;
+    }
+    let sid = state.current_session.lock().unwrap().clone();
+    if sid.is_empty() {
+        // No active session → an empty set (session scope shows nothing rather
+        // than leaking the whole index).
+        return Some(std::collections::HashSet::new());
+    }
+    let ids = store::session_doc_ids(db, &sid).unwrap_or_default();
+    Some(ids.into_iter().collect())
+}
+
+/// Hybrid semantic + keyword search over the index. Results fused with
+/// Reciprocal Rank Fusion, each carrying a source citation. scope=session
+/// (default) restricts to the current session's documents; scope=whole searches
+/// the entire global index (chat tổng).
+#[tauri::command(async)]
+fn search(
+    query: String,
+    limit: Option<usize>,
+    scope: Option<String>,
+    state: State<AppState>,
+) -> Result<Vec<SearchHit>, String> {
+    let limit = limit.unwrap_or(15);
+    let scope = scope.unwrap_or_else(|| "session".to_string());
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    ensure_embedder(&state)?;
+    let qemb = {
+        let guard = state.embedder.lock().unwrap();
+        guard.as_ref().unwrap().embed_query(q)?
+    };
+    let db_guard = state.db.lock().unwrap();
+    let db = match db_guard.as_ref() {
+        Some(c) => c,
+        None => return Err("Chưa mở được chỉ mục".to_string()),
+    };
+    let allow = scope_filter(db, &state, &scope);
+    // When filtering by session, over-fetch so the post-filter still fills the
+    // requested limit. Scope isolation is ABSOLUTE — a doc outside the session
+    // is never returned even if its vector is more similar.
+    let fetch = if allow.is_some() { limit * 6 + 20 } else { limit };
+    let hits = retrieve_scored(db, &qemb, q, fetch)
+        .into_iter()
+        .map(|(_, h)| h)
+        .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
+        .take(limit)
+        .collect();
+    Ok(hits)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // pdf-extract panics on many malformed/unusual PDFs (Identity-H, DeviceN,
+    // ObjectNotFound…). We already contain these on a worker thread and skip the
+    // file; suppress their stderr spam so the terminal stays readable. Other
+    // panics print normally.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(loc) = info.location() {
+            if loc.file().contains("pdf-extract") {
+                return;
+            }
+        }
+        default_hook(info);
+    }));
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir).ok();
+            let indexes_dir = dir.join("indexes");
+            std::fs::create_dir_all(&indexes_dir).ok();
+            let model_dir = dir.join("models");
+            std::fs::create_dir_all(&model_dir).ok();
+            // If the model cache is empty, seed it from the copy bundled with the
+            // app (resources/models) so search works offline on first run without
+            // a download. No-op if nothing was bundled → falls back to fetch.
+            if dir_is_empty(&model_dir) {
+                if let Ok(res) = app.path().resource_dir() {
+                    let bundled = res.join("models");
+                    if bundled.is_dir() && !dir_is_empty(&bundled) {
+                        let _ = copy_dir_all(&bundled, &model_dir);
+                    }
+                }
+            }
+            let global_db_path = dir.join("global.db");
+            // Open the single global index up front. One document = one row here,
+            // shared across sessions (sessions only reference documents).
+            let global_conn = store::open_index(global_db_path.to_string_lossy().as_ref()).ok();
+            if let Some(c) = &global_conn {
+                let _ = store::meta_set(c, "schema_version", "1");
+                // Crash recovery: any file left mid-index becomes 'discovered' so
+                // the worker retries it (or skips it fast if it's a junk file).
+                let _ = c.execute("UPDATE documents SET status='discovered' WHERE status='indexing'", []);
+            }
+            app.manage(AppState {
+                db: Mutex::new(global_conn),
+                embedder: Mutex::new(None),
+                model_dir,
+                indexes_dir,
+                global_db_path,
+                current_session: Mutex::new(String::new()),
+                cancel_index: AtomicBool::new(false),
+                ollama_child: Mutex::new(None),
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            ping,
+            scan_folder,
+            describe_files,
+            describe_dropped,
+            extract_text,
+            index_sources,
+            index_text,
+            embed_pending,
+            index_stats,
+            search,
+            activate_index,
+            sync_session_refs,
+            list_watch_roots,
+            suggested_watch_roots,
+            add_watch_root,
+            remove_watch_root,
+            set_watch_root_enabled,
+            scan_watch_roots,
+            index_next_discovered,
+            filename_index_search,
+            cleanup_counts,
+            cleanup_purge,
+            is_onboarded,
+            set_onboarded,
+            get_profile,
+            set_profile,
+            index_progress,
+            watch_root_progress,
+            rebuild_topics,
+            topic_view,
+            propose_folder_sort,
+            apply_folder_sort,
+            undo_folder_sort,
+            has_sort_undo,
+            delete_index,
+            list_dir,
+            browse_roots,
+            scan_files_deep,
+            file_hash,
+            move_to_trash,
+            spotlight_search,
+            check_disk_access,
+            machine_answer,
+            ollama_status,
+            ollama_binary_status,
+            system_ram_gb,
+            capability,
+            ollama_pull,
+            setup_ollama_runtime,
+            start_ollama_runtime,
+            os_platform,
+            ollama_answer,
+            ollama_rewrite,
+            ollama_summarize,
+            ollama_suggest,
+            compare_files,
+            ocr_status,
+            pipeline_outdated,
+            docs_needing_summary,
+            save_doc_summary,
+            summary_search,
+            query_facts,
+            av_status,
+            cancel_indexing,
+            count_documents
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building the Personal Data Layer application")
+        .run(|app_handle, event| {
+            // On exit, stop the Ollama server IF Asoka started it (we never kill a
+            // server the user was already running — that stays None).
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = app_handle.try_state::<AppState>() {
+                    if let Some(mut child) = state.ollama_child.lock().unwrap().take() {
+                        let pid = child.id();
+                        #[cfg(target_os = "windows")]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                            // /T kills the whole tree (serve + model runner), /F force.
+                            let _ = std::process::Command::new("taskkill")
+                                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .status();
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        {
+                            let _ = child.kill();
+                            let _ = pid;
+                        }
+                    }
+                }
+            }
+        });
+}

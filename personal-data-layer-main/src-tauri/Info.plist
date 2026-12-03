@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Cần micro để nhập câu hỏi bằng giọng nói (nói thay vì gõ).</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Dùng để chuyển giọng nói của bạn thành văn bản ngay trên máy.</string>
+</dict>
+</plist>
