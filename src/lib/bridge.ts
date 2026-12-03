@@ -1147,6 +1147,10 @@ export interface OllamaStatus {
 }
 
 /** Check Ollama status + list downloaded models. */
+/** Full: let the local AI turn a free-form request into one app action (raw JSON; validate with intentFromAi). */
+export const aiParseCommand = (text: string, model: string) =>
+  tool<Record<string, unknown>>("ai_parse_command", { text, model }, () => ({ action: "pdf_compress", size_mb: 2, text: null, place: null, view: null }));
+
 export async function ollamaStatus(): Promise<OllamaStatus> {
   try {
     return await invoke<OllamaStatus>("ollama_status");

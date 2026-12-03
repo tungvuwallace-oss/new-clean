@@ -1563,6 +1563,12 @@ fn count_documents(paths: Vec<String>) -> usize {
         .count()
 }
 
+/// Full: free-form command → structured action (validated again in the UI).
+#[tauri::command(async)]
+fn ai_parse_command(text: String, model: String) -> Result<serde_json::Value, String> {
+    llm::parse_command(&text, &model)
+}
+
 /// Ollama status + downloaded models.
 #[tauri::command(async)]
 fn ollama_status() -> llm::OllamaStatus {
@@ -3424,6 +3430,7 @@ pub fn run() {
             vault_delete,
             find_sensitive_files,
             tool_invoices,
+            ai_parse_command,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

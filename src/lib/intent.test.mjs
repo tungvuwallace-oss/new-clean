@@ -1,4 +1,4 @@
-import { parseIntent } from "./intent.ts";
+import { parseIntent, intentFromAi } from "./intent.ts";
 const cases = [
   ["Dọn file trùng trong Tải về", "clean", { place: "downloads", view: "dupes" }],
   ["nén pdf dưới 1,5MB", "pdfsmall", { opts: { target: 1572864 } }],
@@ -47,5 +47,21 @@ for (const [q, want, extra] of cases) {
   const got = r.kind === "tool" ? r.mode : r.kind === "section" ? r.section : r.kind;
   if (got !== want || (extra && !sub(r, extra))) { fail++; console.log("FAIL", JSON.stringify(q), "→", JSON.stringify(r), "want", want, JSON.stringify(extra ?? {})); }
 }
-console.log(`${cases.length - fail}/${cases.length} pass`);
+const ai = [
+  [{ action: "pdf_compress", size_mb: 1.5 }, "pdfsmall", { opts: { target: 1572864 } }],
+  [{ action: "watermark", text: "Bản sao" }, "watermark", { opts: { text: "Bản sao" } }],
+  [{ action: "clean", place: "desktop", view: "blurry" }, "clean", { place: "desktop", view: "blurry" }],
+  [{ action: "clean", place: "/etc", view: "rm -rf" }, "clean", {}],
+  [{ action: "delete_everything" }, "unknown"],
+  [{ action: "ask_documents" }, "unknown"],
+  [{ action: "pdf_compress", size_mb: -3 }, "pdfsmall"],
+  ["not json", "unknown"],
+];
+for (const [v, want, extra] of ai) {
+  const r = intentFromAi(v);
+  const got = r.kind === "tool" ? r.mode : r.kind === "section" ? r.section : r.kind;
+  const bad = (r.kind === "clean" && ((r.place && !["downloads","desktop","documents","pictures"].includes(r.place)) || (r.view && r.view === "rm -rf"))) || (want === "pdfsmall" && !extra && r.opts);
+  if (got !== want || bad || (extra && !sub(r, extra))) { fail++; console.log("FAIL ai", JSON.stringify(v), "→", JSON.stringify(r)); }
+}
+console.log(`${cases.length + ai.length - fail}/${cases.length + ai.length} pass`);
 process.exit(fail ? 1 : 0);

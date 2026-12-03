@@ -62,6 +62,39 @@ function cleanPlace(t: string): Place | undefined {
 
 const has = (t: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(t));
 
+const AI_TOOLS: Record<string, [ToolId, ToolMode]> = {
+  pdf_compress: ["pdfsmall", "pdfsmall"], pdf_merge: ["pdf", "merge"], pdf_split: ["pdf", "split"],
+  pdf_rotate: ["pdf", "rotate"], pdf_extract: ["pdf", "extract"], images_to_pdf: ["img2pdf", "img2pdf"],
+  office_to_pdf: ["office", "office"], shrink_images: ["shrink", "shrink"], zip: ["archive", "zip"],
+  unzip: ["archive", "unzip"], dossier: ["dossier", "dossier"], watermark: ["watermark", "watermark"],
+  transfer: ["transfer", "transfer"], vault: ["vault", "vault"], invoice: ["invoice", "invoice"],
+};
+const VIEWS: CleanView[] = ["big", "dupes", "old", "junk", "empty", "similar", "blurry", "dark", "shots"];
+const PLACES: Place[] = ["downloads", "desktop", "documents", "pictures"];
+
+/** Full build: map the local AI's JSON answer onto an Intent — every field is validated, unknown → "unknown". */
+export function intentFromAi(v: unknown): Intent {
+  if (!v || typeof v !== "object") return { kind: "unknown" };
+  const o = v as Record<string, unknown>;
+  const action = typeof o.action === "string" ? o.action : "";
+  const mb = typeof o.size_mb === "number" && isFinite(o.size_mb) && o.size_mb > 0 && o.size_mb <= 2048 ? o.size_mb : 0;
+  const text = typeof o.text === "string" ? o.text.trim().slice(0, 80) : "";
+  const view = VIEWS.find((x) => x === o.view);
+  const place = PLACES.find((x) => x === o.place);
+  const tool = AI_TOOLS[action];
+  if (tool) {
+    const opts: ToolOpts = {};
+    if (mb && (action === "pdf_compress" || action === "dossier")) opts.target = Math.round(mb * 1024 * 1024);
+    if (text && action === "watermark") opts.text = text;
+    return Object.keys(opts).length ? { kind: "tool", tool: tool[0], mode: tool[1], opts } : { kind: "tool", tool: tool[0], mode: tool[1] };
+  }
+  if (action === "clean") return { kind: "clean", ...(place ? { place } : {}), ...(view ? { view } : {}) };
+  if (action === "zalo") return view ? { kind: "zalo", view } : { kind: "zalo" };
+  if (action === "sort") return { kind: "section", section: "topics" };
+  if (action === "settings") return { kind: "section", section: "settings" };
+  return { kind: "unknown" };
+}
+
 export function parseIntent(input: string): Intent {
   // "màn hình nền" is a place, not "ảnh"/"nén".
   const t = normalize(input).replace(/man hinh nen/g, "desktop");

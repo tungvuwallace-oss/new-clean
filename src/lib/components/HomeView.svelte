@@ -2,12 +2,12 @@
   // BIZZTALK start screen (design "BIZZTALK · Trang chủ (gọn)"): greeting on a
   // night-mountain scene, one command box, six tool tiles, disk bar + "Dọn nhanh".
   import { onMount } from "svelte";
-  import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder } from "../bridge";
+  import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder, aiParseCommand } from "../bridge";
   import { t, tr } from "../i18n";
   import { section, route, openTool, openCleaner } from "../stores/ui";
-  import { appMode } from "../stores/settings";
+  import { appMode, ollama, aiModel } from "../stores/settings";
   import { homeInput } from "../stores/homechat";
-  import { parseIntent } from "../intent";
+  import { parseIntent, intentFromAi, type Intent } from "../intent";
   import { formatBytes } from "../format";
 
   let name = $state("");
@@ -36,12 +36,25 @@
     openCleaner(await downloadsFolder());
   }
 
+  let thinking = $state(false);
+
   async function submit(e: Event) {
     e.preventDefault();
     const q = ask.trim();
-    if (!q) return;
-    const it = parseIntent(q);
+    if (!q || thinking) return;
     hint = "";
+    let it: Intent = parseIntent(q);
+    // Full: the rules did not understand → ask the local AI to pick an action.
+    if (it.kind === "unknown" && $appMode === "full" && $ollama.running && $aiModel) {
+      thinking = true;
+      try {
+        it = intentFromAi(await aiParseCommand(q, $aiModel));
+      } catch {
+        it = { kind: "unknown" };
+      } finally {
+        thinking = false;
+      }
+    }
     if (it.kind === "tool") openTool(it.tool, it.mode, it.opts);
     else if (it.kind === "section") section.set(it.section);
     else if (it.kind === "clean") openCleaner(await knownFolder(it.place ?? "downloads"), it.view);
@@ -104,12 +117,12 @@
     <form class="ask" onsubmit={submit}>
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#9CC2FF"><path d="M12 2l1.8 6.2L20 10l-6.2 1.8L12 18l-1.8-6.2L4 10l6.2-1.8z" /><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" /></svg>
       <label for="bzask" class="sr">{$t("bz.askLabel")}</label>
-      <input id="bzask" bind:value={ask} placeholder={$t("bz.askPh")} autocomplete="off" />
-      <button type="submit" class="send" aria-label={$t("bz.send")} disabled={!ask.trim()}>
+      <input id="bzask" bind:value={ask} placeholder={$t("bz.askPh")} autocomplete="off" disabled={thinking} />
+      <button type="submit" class="send" aria-label={$t("bz.send")} disabled={!ask.trim() || thinking}>
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3 10 14" /><path d="m21 3-7 18-4-7-7-4z" /></svg>
       </button>
     </form>
-    {#if hint}<p class="hint" role="status">{hint}</p>{/if}
+    {#if thinking}<p class="hint" role="status">{$t("bz.thinking")}</p>{:else if hint}<p class="hint" role="status">{hint}</p>{/if}
 
     <div class="tiles">
       <button class="tile" onclick={() => section.set("topics")}>

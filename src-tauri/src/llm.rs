@@ -154,6 +154,46 @@ SO SÁNH:",
     Ok(body["response"].as_str().unwrap_or("").trim().to_string())
 }
 
+/// Actions the command box can carry out; the model must pick one of these.
+pub const COMMAND_ACTIONS: &[&str] = &[
+    "pdf_compress", "pdf_merge", "pdf_split", "pdf_rotate", "pdf_extract", "images_to_pdf",
+    "office_to_pdf", "shrink_images", "zip", "unzip", "dossier", "watermark", "transfer",
+    "vault", "invoice", "clean", "zalo", "sort", "settings", "ask_documents",
+];
+
+/// Turn a free-form Vietnamese request into ONE structured app action (JSON).
+/// The model only classifies; the app validates every field before acting.
+pub fn parse_command(text: &str, model: &str) -> Result<serde_json::Value, String> {
+    parse_command_at(BASE, text, model)
+}
+
+fn parse_command_at(base: &str, text: &str, model: &str) -> Result<serde_json::Value, String> {
+    let clipped: String = text.chars().take(400).collect();
+    let prompt = format!(
+        "Bạn là bộ phân tích lệnh cho ứng dụng quản lý file BIZZTALK. Đọc yêu cầu của người dùng và trả về DUY NHẤT một đối tượng JSON:
+{{\"action\": <một trong: {actions}>, \"size_mb\": <số MB tối đa nếu người dùng nói dung lượng, ngược lại null>, \"text\": <chữ cần đóng dấu nếu có, ngược lại null>, \"place\": <\"downloads\"|\"desktop\"|\"documents\"|\"pictures\"|null>, \"view\": <\"big\"|\"dupes\"|\"old\"|\"junk\"|\"empty\"|\"similar\"|\"blurry\"|\"dark\"|\"shots\"|null>}}
+Ý nghĩa: pdf_compress = giảm dung lượng PDF; pdf_merge = gộp PDF; pdf_split = tách PDF; pdf_rotate = xoay trang; pdf_extract = lấy một số trang; images_to_pdf = ghép ảnh thành PDF; office_to_pdf = chuyển Word/Excel/PowerPoint sang PDF; shrink_images = giảm dung lượng ảnh; zip = nén file/thư mục; unzip = giải nén; dossier = làm hồ sơ nộp online từ ảnh chụp giấy tờ; watermark = đóng dấu chữ lên bản sao giấy tờ; transfer = chuyển file với điện thoại; vault = cất file vào két mã hoá; invoice = sắp xếp hoá đơn điện tử; clean = dọn dẹp, tìm file trùng/lớn/cũ/rác/ảnh mờ; zalo = dọn file Zalo; sort = sắp xếp, phân loại tài liệu; settings = cài đặt; ask_documents = hỏi đáp về NỘI DUNG tài liệu (mặc định khi không khớp việc nào).
+Chỉ trả JSON, không giải thích.
+
+Yêu cầu: {clipped}",
+        actions = COMMAND_ACTIONS.join(", ")
+    );
+    let resp = ureq::post(&format!("{base}/api/generate"))
+        .timeout(Duration::from_secs(45))
+        .send_json(serde_json::json!({
+            "model": model, "prompt": prompt, "stream": false, "format": "json",
+            "options": { "temperature": 0 }
+        }))
+        .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
+    let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    let raw = body["response"].as_str().unwrap_or("").trim();
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    match v["action"].as_str() {
+        Some(a) if COMMAND_ACTIONS.contains(&a) => Ok(v),
+        _ => Err("AI không chọn được việc phù hợp".to_string()),
+    }
+}
+
 /// Summarize document text (grounded) in Vietnamese.
 pub fn summarize(text: &str, model: &str) -> Result<String, String> {
     let clipped: String = text.chars().take(6000).collect();
@@ -370,4 +410,48 @@ pub struct InstallProgress {
     pub completed_mb: u64,
     pub total_mb: u64,
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fake Ollama: answers each /api/generate with the next canned `response`
+    /// and hands back the request bodies it saw.
+    fn fake_ollama(answers: Vec<&'static str>) -> (String, std::thread::JoinHandle<Vec<serde_json::Value>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for a in answers {
+                let mut rq = server.recv().unwrap();
+                let mut body = String::new();
+                rq.as_reader().read_to_string(&mut body).unwrap();
+                seen.push(serde_json::from_str(&body).unwrap());
+                let out = serde_json::json!({ "response": a }).to_string();
+                rq.respond(tiny_http::Response::from_string(out)).unwrap();
+            }
+            seen
+        });
+        (base, h)
+    }
+    use std::io::Read;
+
+    #[test]
+    fn parse_command_validates_model_output() {
+        let (base, h) = fake_ollama(vec![
+            r#"{"action":"pdf_compress","size_mb":2,"text":null,"place":null,"view":null}"#,
+            r#"{"action":"rm_rf_home"}"#,
+            "xin chào, tôi là AI",
+        ]);
+        let v = parse_command_at(&base, "làm cho file pdf nhẹ đi tầm 2 mb", "qwen2.5:3b").unwrap();
+        assert_eq!(v["action"], "pdf_compress");
+        assert_eq!(v["size_mb"], 2);
+        assert!(parse_command_at(&base, "x", "m").is_err(), "unknown action must be rejected");
+        assert!(parse_command_at(&base, "x", "m").is_err(), "non-JSON must be rejected");
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["format"], "json");
+        assert_eq!(seen[0]["model"], "qwen2.5:3b");
+        assert!(seen[0]["prompt"].as_str().unwrap().contains("làm cho file pdf nhẹ đi tầm 2 mb"));
+    }
 }
