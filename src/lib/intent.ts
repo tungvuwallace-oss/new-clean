@@ -7,6 +7,7 @@ export type Intent =
   | { kind: "tool"; tool: ToolId; mode: ToolMode }
   | { kind: "section"; section: Section }
   | { kind: "clean" }
+  | { kind: "zalo" }
   | { kind: "unknown" };
 
 /** Lowercase, strip Vietnamese accents, collapse spaces. */
@@ -29,6 +30,7 @@ export function parseIntent(input: string): Intent {
   const img = has(t, "anh", "hinh", "photo", "image", "jpg", "png");
   const doc = has(t, "word", "doc", "docx", "excel", "xls", "xlsx", "powerpoint", "ppt", "pptx", "van ban", "tai lieu");
 
+  if (has(t, "zalo")) return { kind: "zalo" };
   if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) return { kind: "tool", tool: "watermark", mode: "watermark" };
   if (has(t, "giai nen", "unzip", "extract", "mo file nen")) return { kind: "tool", tool: "archive", mode: "unzip" };
   if (!pdf && !img && has(t, "nen thu muc", "nen file", "zip", "7z")) return { kind: "tool", tool: "archive", mode: "zip" };

@@ -908,6 +908,46 @@ fn disk_usage_of(path: &Path) -> Result<DiskUsage, String> {
     Ok(DiskUsage { total, free: avail })
 }
 
+#[derive(Serialize)]
+struct ZaloFolder {
+    path: String,
+    /// Bytes (best effort; capped walk).
+    size: u64,
+}
+
+/// Folders where Zalo PC saves files received in chats ("Zalo Received
+/// Files"). Only these user-visible copies are offered for clean-up — never
+/// Zalo's own app data (messages database), which lives elsewhere.
+#[tauri::command(async)]
+fn zalo_folders(app: tauri::AppHandle) -> Vec<ZaloFolder> {
+    let home = match app.path().home_dir() {
+        Ok(h) => h,
+        Err(_) => return Vec::new(),
+    };
+    let mut cands = vec![
+        home.join("Documents").join("Zalo Received Files"),
+        home.join("Downloads").join("Zalo Received Files"),
+        home.join("Zalo Received Files"),
+        home.join("Desktop").join("Zalo Received Files"),
+    ];
+    // OneDrive-redirected Documents on Windows.
+    if let Ok(rd) = fs::read_dir(&home) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("OneDrive") {
+                cands.push(e.path().join("Documents").join("Zalo Received Files"));
+            }
+        }
+    }
+    let mut out: Vec<ZaloFolder> = Vec::new();
+    for c in cands {
+        if c.is_dir() && !out.iter().any(|o| Path::new(&o.path) == c.as_path()) {
+            let size = cleaner::scan(&c.to_string_lossy(), 20_000).files.iter().map(|f| f.size).sum();
+            out.push(ZaloFolder { path: c.to_string_lossy().to_string(), size });
+        }
+    }
+    out
+}
+
 /// Watermark ID copies (images / PDFs) with repeated diagonal text.
 #[tauri::command(async)]
 fn tool_watermark(paths: Vec<String>, options: dossier::WatermarkOptions, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
@@ -3238,6 +3278,7 @@ pub fn run() {
             tool_watermark,
             tool_compress_target,
             tool_dossier,
+            zalo_folders,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

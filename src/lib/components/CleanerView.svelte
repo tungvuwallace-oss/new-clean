@@ -4,6 +4,8 @@
     scanFilesDeep,
     findDuplicates,
     findSimilarImages,
+    zaloFolders,
+    downloadsFolder,
     onSimilarProgress,
     moveToTrash,
     revealInFileManager,
@@ -22,6 +24,7 @@
   let isMac = $state(true);
   onMount(async () => {
     void initActivity();
+    void zaloFolders().then((z) => (zalo = z));
     isMac = (await osPlatform()) === "macos";
   });
 
@@ -53,7 +56,15 @@
   let skippedProtected = $state(0);
   let scanning = $state(false);
   let analyzing = $state(false);
-  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types" | "empty" | "similar" | "history">("suggest");
+  let view = $state<"suggest" | "big" | "dupes" | "old" | "junk" | "types" | "empty" | "similar" | "history" | "blurry" | "dark" | "shots">("suggest");
+  let blurryImgs = $state<SimilarImage[]>([]);
+  let darkImgs = $state<SimilarImage[]>([]);
+  // Screenshots: recognised by name/folder (macOS names are NFD → normalise).
+  const SHOT_RE = /(screenshot|screen shot|screen_shot|screencapture|anh chup man hinh|chup man hinh|capture d.ecran|bildschirmfoto)|(^|[\\/])screenshots([\\/]|$)/i;
+  const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
+  const shots = $derived(files.filter((f) => IMG_ANY_RE.test(f.name) && SHOT_RE.test(plain(f.path))).sort((a, b) => b.size - a.size));
+  const shotsTotal = $derived(shots.reduce((n, f) => n + f.size, 0));
+  let zalo = $state<{ path: string; size: number }[]>([]);
   let selected = $state<Record<string, boolean>>({});
   let dupeGroups = $state<{ key: string; files: FileMeta[] }[]>([]);
   let dupeError = $state("");
@@ -116,6 +127,8 @@
     dupeGroups = [];
     dupeError = "";
     similarRaw = [];
+    blurryImgs = [];
+    darkImgs = [];
     simState = "idle";
     trashMsg = "";
     view = "suggest";
@@ -181,6 +194,8 @@
     try {
       const rep = await findSimilarImages(files);
       similarRaw = rep.groups;
+      blurryImgs = rep.blurry ?? [];
+      darkImgs = rep.dark ?? [];
       simInfo = { scanned: rep.scanned, failed: rep.failed, truncated: rep.truncated };
       simState = "done";
     } catch (e) {
@@ -191,6 +206,14 @@
     }
   }
   function goSimilar() { selected = {}; view = "similar"; } // nothing pre-selected: similar ≠ identical
+  function goList(v: "blurry" | "dark" | "shots") { selected = {}; view = v; }
+  async function startDownloads() {
+    const d = await downloadsFolder();
+    if (d) void chooseFolder(d);
+  }
+  const listRows = $derived<{ path: string; name: string; size: number }[]>(
+    view === "blurry" ? blurryImgs : view === "dark" ? darkImgs : view === "shots" ? shots : [],
+  );
   function goHistory() { selected = {}; previewPath = null; view = "history"; }
   function backFromHistory() { view = "suggest"; }
 
@@ -292,6 +315,8 @@
     emptyDirs = emptyDirs.filter((d) => !gone.has(d));
     dupeGroups = dupeGroups.map((g) => ({ ...g, files: g.files.filter((f) => !gone.has(f.path)) })).filter((g) => g.files.length > 1);
     similarRaw = similarRaw.map((g) => ({ files: g.files.filter((f) => !gone.has(f.path)) })).filter((g) => g.files.length > 1);
+    blurryImgs = blurryImgs.filter((f) => !gone.has(f.path));
+    darkImgs = darkImgs.filter((f) => !gone.has(f.path));
     selected = {};
     if (result.failed.length > 0) {
       // Surface why (commonly macOS Full Disk Access not granted).
@@ -342,7 +367,16 @@
     {:else if scanning}
       <p class="msg">{$t("cl.scanning")}</p>
     {:else if !folder}
-      <div class="empty"><p>{$t("cl.pickToStart")}</p></div>
+      <div class="empty">
+        <p>{$t("cl.pickToStart")}</p>
+        <div class="quick-row">
+          <button class="qbtn" onclick={startDownloads}>{$t("cl.qDownloads")}</button>
+          {#each zalo as z (z.path)}
+            <button class="qbtn zalo" onclick={() => chooseFolder(z.path)} title={z.path}>{tr("cl.qZalo", { size: formatBytes(z.size) })}</button>
+          {/each}
+        </div>
+        {#if zalo.length}<p class="znote">{$t("cl.zaloNote")}</p>{/if}
+      </div>
     {:else if view === "suggest"}
       <p class="summary" title={folder}>
         {$t("cl.summary", { count: files.length, size: formatBytes(files.reduce((s, f) => s + f.size, 0)), folder: folderName })}
@@ -393,6 +427,37 @@
             <button class="sc-btn" onclick={runSimilar} disabled={simState === "running" || imageCount === 0}>{simState === "done" ? $t("cl.simRescan") : $t("cl.simFind")}</button>
           {/if}
         </div>
+
+        {#if simState === "done" && blurryImgs.length}
+          <div class="scard">
+            <div class="sc-ic sim"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2.5"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></div>
+            <div class="sc-body">
+              <p class="sc-title">{$t("cl.blurTitle")}</p>
+              <p class="sc-meta">{tr("cl.blurMeta", { n: blurryImgs.length, size: formatBytes(blurryImgs.reduce((n, f) => n + f.size, 0)) })}</p>
+            </div>
+            <button class="sc-btn" onclick={() => goList("blurry")}>{$t("cl.review")}</button>
+          </div>
+        {/if}
+        {#if simState === "done" && darkImgs.length}
+          <div class="scard">
+            <div class="sc-ic sim"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+            <div class="sc-body">
+              <p class="sc-title">{$t("cl.darkTitle")}</p>
+              <p class="sc-meta">{tr("cl.darkMeta", { n: darkImgs.length, size: formatBytes(darkImgs.reduce((n, f) => n + f.size, 0)) })}</p>
+            </div>
+            <button class="sc-btn" onclick={() => goList("dark")}>{$t("cl.review")}</button>
+          </div>
+        {/if}
+        {#if shots.length}
+          <div class="scard">
+            <div class="sc-ic sim"><svg viewBox="0 0 24 24" width="20" height="20"><rect x="3" y="5" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 21h8M7 9h3M7 9v3M17 14h-3M17 14v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
+            <div class="sc-body">
+              <p class="sc-title">{$t("cl.shotsTitle")}</p>
+              <p class="sc-meta">{tr("cl.shotsMeta", { n: shots.length, size: formatBytes(shotsTotal) })}</p>
+            </div>
+            <button class="sc-btn" onclick={() => goList("shots")}>{$t("cl.review")}</button>
+          </div>
+        {/if}
 
         <div class="scard">
           <div class="sc-ic big"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 20V6a2 2 0 0 1 2-2h8l6 6v10a2 2 0 0 1-2 2z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9 13h6M9 16h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></div>
@@ -480,6 +545,21 @@
               </div>
             {/if}
           {/each}
+        {:else if view === "blurry" || view === "dark" || view === "shots"}
+          <p class="sim-note">{$t("cl.listNote_" + view)}</p>
+          <div class="sim-grid">
+            {#each listRows.slice(0, 300) as f (f.path)}
+              <label class="sim-card" class:sel={selected[f.path]}>
+                <img src={thumbSrc(f.path)} alt={f.name} loading="lazy" decoding="async" />
+                <span class="sim-meta">
+                  <input type="checkbox" checked={!!selected[f.path]} onchange={() => toggle(f.path)} />
+                  <span class="sim-name" title={f.path}>{f.name}</span>
+                </span>
+                <span class="sim-sub">{formatBytes(f.size)}</span>
+              </label>
+            {/each}
+          </div>
+          {#if listRows.length > 300}<p class="type-more">{$t("cl.typeMore", { n: listRows.length - 300 })}</p>{/if}
         {:else if view === "similar"}
           <p class="sim-note">{$t("cl.simNote")}</p>
           {#each similarGroups as g (g.files[0].path)}
@@ -680,4 +760,9 @@
   .bar { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 32px; border-top: 1px solid var(--line); background: var(--panel); font-size: 13px; color: var(--ink-soft); }
   .trash { height: 34px; padding: 0 16px; background: var(--warn); color: #fff; border: none; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600; }
   .trash:hover { filter: brightness(0.94); }
+  .quick-row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 14px; }
+  .qbtn { min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-size: 15px; font-weight: 600; }
+  .qbtn:hover { border-color: var(--accent); }
+  .qbtn.zalo { border-color: rgba(0, 104, 255, 0.6); }
+  .znote { font-size: 13px; color: var(--ink-faint); margin-top: 10px; }
 </style>

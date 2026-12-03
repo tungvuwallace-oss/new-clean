@@ -1189,3 +1189,13 @@ npm run tauri icon src-tauri/icons/source.png
 > "Công cụ văn phòng"; ô lệnh hiểu "đóng dấu…", "hồ sơ / dịch vụ công / chụp giấy tờ". Verify: **29/29 test
 > Rust trong crate thật** (`cargo test --no-default-features --lib`), soát mắt ảnh/PDF đóng dấu + hồ sơ qua
 > poppler, `npm run test:intent` 21/21, svelte-check, Playwright.
+
+> **Đợt 2: Dọn Zalo + lọc ảnh mờ/tối/chụp màn hình (cả Lite và Full).** Lần quét "Ảnh gần giống" đo luôn độ
+> nét (phương sai Laplacian trên bản 256 px) và độ sáng trung bình — mỗi ảnh chỉ giải mã 1 lần, cache có
+> version nên cache cũ tự tính lại. Thẻ mới "Ảnh có thể bị mờ" (< 35, bỏ ảnh < 240 px), "Ảnh quá tối" (sáng
+> < 38), "Ảnh chụp màn hình" (theo tên/thư mục, chuẩn hoá NFD của macOS); không chọn sẵn, xem dạng lưới ảnh.
+> Ngưỡng mới hiệu chỉnh trên ảnh thử — cần xem trên ảnh thật. **Dọn Zalo**: lệnh `zalo_folders` tìm "Zalo
+> Received Files" (Documents/Downloads/Desktop/home, OneDrive) — chỉ file đã nhận, không đụng dữ liệu tin
+> nhắn — và mở bằng bộ Dọn dẹp sẵn có (trùng, lớn, cũ, ảnh giống…). Màn Dọn dẹp trống có nút nhanh "Tải về"
+> và "Zalo (dung lượng)"; ô lệnh hiểu "dọn zalo". Verify: test similar 4/4 (thêm mờ/tối + cache cũ),
+> intent 22/22, cargo check, svelte-check, Playwright.

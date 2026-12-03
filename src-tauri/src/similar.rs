@@ -41,7 +41,22 @@ pub struct HashEntry {
     pub hash: u64,
     pub width: u32,
     pub height: u32,
+    /// Sharpness: variance of the Laplacian on a 256 px greyscale copy.
+    #[serde(default)]
+    pub sharp: f32,
+    /// Mean brightness 0–255.
+    #[serde(default)]
+    pub luma: f32,
+    /// Metrics version; entries from older versions are recomputed.
+    #[serde(default)]
+    pub v: u8,
 }
+
+const METRICS_V: u8 = 1;
+/// Below this Laplacian variance an image is reported as "blurry".
+pub const BLUR_MAX: f32 = 35.0;
+/// Below this mean brightness an image is reported as "too dark".
+pub const DARK_MAX: f32 = 38.0;
 
 /// path → hash entry (valid only while size+mtime match).
 pub type HashCache = HashMap<String, HashEntry>;
@@ -67,6 +82,10 @@ pub struct SimilarGroup {
 #[derive(Serialize, Debug, Default)]
 pub struct SimilarReport {
     pub groups: Vec<SimilarGroup>,
+    /// Probably out of focus / shaken (nothing pre-selected).
+    pub blurry: Vec<SimilarImage>,
+    /// Probably taken in the dark / lens covered.
+    pub dark: Vec<SimilarImage>,
     /// Images considered (supported format, within size limit).
     pub scanned: usize,
     /// Images that could not be decoded (corrupt, unsupported variant…).
@@ -100,8 +119,37 @@ pub fn dhash_image(img: &image::DynamicImage) -> u64 {
     bits
 }
 
+/// Sharpness (Laplacian variance) and mean brightness of a decoded image.
+pub fn quality_metrics(img: &image::DynamicImage) -> (f32, f32) {
+    let g = if img.width() > 256 || img.height() > 256 { img.thumbnail(256, 256) } else { img.clone() }.to_luma8();
+    let (w, h) = g.dimensions();
+    let mean = g.pixels().map(|p| p[0] as f64).sum::<f64>() / (w as f64 * h as f64).max(1.0);
+    if w < 3 || h < 3 {
+        return (0.0, mean as f32);
+    }
+    let (mut sum, mut sum2, mut n) = (0f64, 0f64, 0f64);
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let c = g.get_pixel(x, y)[0] as f64;
+            let l = g.get_pixel(x - 1, y)[0] as f64 + g.get_pixel(x + 1, y)[0] as f64 + g.get_pixel(x, y - 1)[0] as f64
+                + g.get_pixel(x, y + 1)[0] as f64
+                - 4.0 * c;
+            sum += l;
+            sum2 += l * l;
+            n += 1.0;
+        }
+    }
+    let var = sum2 / n - (sum / n).powi(2);
+    (var as f32, mean as f32)
+}
+
 /// Decode a file and hash it. None on any failure (including decoder panics).
 pub fn hash_file(path: &str) -> Option<(u64, u32, u32)> {
+    hash_file_full(path).map(|(h, w, hh, _, _)| (h, w, hh))
+}
+
+/// Decode once → (dHash, width, height, sharpness, brightness).
+pub fn hash_file_full(path: &str) -> Option<(u64, u32, u32, f32, f32)> {
     let path = path.to_string();
     std::panic::catch_unwind(move || {
         let mut reader = image::ImageReader::open(&path).ok()?.with_guessed_format().ok()?;
@@ -111,7 +159,8 @@ pub fn hash_file(path: &str) -> Option<(u64, u32, u32)> {
         limits.max_image_height = Some(20_000);
         reader.limits(limits);
         let img = reader.decode().ok()?;
-        Some((dhash_image(&img), img.width(), img.height()))
+        let (sharp, luma) = quality_metrics(&img);
+        Some((dhash_image(&img), img.width(), img.height(), sharp, luma))
     })
     .ok()
     .flatten()
@@ -145,7 +194,7 @@ pub fn find_similar(
     // Split into cached vs. to-hash.
     let mut entries: Vec<Option<HashEntry>> = imgs
         .iter()
-        .map(|f| cache.get(&f.path).filter(|e| e.size == f.size && e.mtime == f.mtime).cloned())
+        .map(|f| cache.get(&f.path).filter(|e| e.size == f.size && e.mtime == f.mtime && e.v == METRICS_V).cloned())
         .collect();
     let todo: Vec<usize> = (0..total).filter(|&i| entries[i].is_none()).collect();
     let done = AtomicUsize::new(total - todo.len());
@@ -163,12 +212,15 @@ pub fn find_similar(
                 }
                 let i = todo[k];
                 let f = imgs[i];
-                let e = hash_file(&f.path).map(|(hash, width, height)| HashEntry {
+                let e = hash_file_full(&f.path).map(|(hash, width, height, sharp, luma)| HashEntry {
                     size: f.size,
                     mtime: f.mtime,
                     hash,
                     width,
                     height,
+                    sharp,
+                    luma,
+                    v: METRICS_V,
                 });
                 results.lock().unwrap().push((i, e));
                 let d = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -201,6 +253,22 @@ pub fn find_similar(
         pb.cmp(&pa).then(fb.size.cmp(&fa.size)).then(fa.path.cmp(&fb.path))
     });
 
+    let as_img = |f: &FileMeta, e: &HashEntry| SimilarImage {
+        path: f.path.clone(),
+        name: f.name.clone(),
+        size: f.size,
+        mtime: f.mtime,
+        width: e.width,
+        height: e.height,
+        distance: 0,
+    };
+    // Tiny images (icons, thumbnails) say nothing about focus or exposure.
+    let photo = |e: &HashEntry| e.width.min(e.height) >= 240;
+    let mut blurry: Vec<SimilarImage> = hashed.iter().filter(|(_, e)| photo(e) && e.sharp < BLUR_MAX && e.luma >= DARK_MAX).map(|(f, e)| as_img(f, e)).collect();
+    let mut dark: Vec<SimilarImage> = hashed.iter().filter(|(_, e)| photo(e) && e.luma < DARK_MAX).map(|(f, e)| as_img(f, e)).collect();
+    blurry.sort_by(|a, b| b.size.cmp(&a.size));
+    dark.sort_by(|a, b| b.size.cmp(&a.size));
+
     let groups = group_hashes(&hashed.iter().map(|(_, e)| e.hash).collect::<Vec<_>>(), threshold);
     let mut out: Vec<SimilarGroup> = groups
         .into_iter()
@@ -232,7 +300,7 @@ pub fn find_similar(
         let rb: u64 = b.files[1..].iter().map(|f| f.size).sum();
         rb.cmp(&ra)
     });
-    SimilarReport { groups: out, scanned: total, failed, truncated }
+    SimilarReport { groups: out, blurry, dark, scanned: total, failed, truncated }
 }
 
 /// Leader-based grouping over hashes already sorted best-first. Each hash joins
@@ -331,6 +399,39 @@ mod tests {
         assert_eq!(cache.len(), 4);
         let rep2 = find_similar(&files, DEFAULT_THRESHOLD, &mut cache, &|_, _| {});
         assert_eq!(rep2.groups.len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn blurry_and_dark_photos_are_flagged() {
+        let d = tmpdir("quality");
+        let sharp = scene(800, 600, 0.4, 0.5, false);
+        // Checkerboard detail makes "sharp" unambiguous.
+        let detailed = image::DynamicImage::ImageRgb8(ImageBuffer::from_fn(800, 600, |x, y| {
+            let v = if (x / 6 + y / 6) % 2 == 0 { 230 } else { 30 };
+            Rgb([v, v, v])
+        }));
+        detailed.save(d.join("sharp.png")).unwrap();
+        image::DynamicImage::ImageRgb8(image::imageops::blur(&sharp.to_rgb8(), 12.0)).save(d.join("blurry.png")).unwrap();
+        image::DynamicImage::ImageRgb8(ImageBuffer::from_fn(800, 600, |x, _| {
+            let v = (x % 20) as u8;
+            Rgb([v, v, v + 3])
+        }))
+        .save(d.join("dark.png"))
+        .unwrap();
+        let files: Vec<FileMeta> = std::fs::read_dir(&d).unwrap().flatten().map(|e| meta(&e.path())).collect();
+        let mut cache = HashCache::new();
+        let rep = find_similar(&files, DEFAULT_THRESHOLD, &mut cache, &|_, _| {});
+        let names = |v: &Vec<SimilarImage>| v.iter().map(|i| i.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&rep.blurry), vec!["blurry.png"], "sharpness: {:?}", cache.values().map(|e| e.sharp).collect::<Vec<_>>());
+        assert_eq!(names(&rep.dark), vec!["dark.png"]);
+        // Old cache entries (no metrics) are recomputed, not trusted.
+        for e in cache.values_mut() {
+            e.v = 0;
+            e.sharp = 0.0;
+        }
+        let rep2 = find_similar(&files, DEFAULT_THRESHOLD, &mut cache, &|_, _| {});
+        assert_eq!(names(&rep2.blurry), vec!["blurry.png"]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

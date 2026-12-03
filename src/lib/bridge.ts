@@ -824,6 +824,10 @@ export interface SimilarImage extends FileMeta {
 export interface SimilarReport {
   /** files[0] of each group = best quality (most pixels) — suggested keeper. */
   groups: { files: SimilarImage[] }[];
+  /** Probably out of focus (nothing pre-selected). */
+  blurry: SimilarImage[];
+  /** Probably taken in the dark. */
+  dark: SimilarImage[];
   scanned: number;
   failed: number;
   truncated: boolean;
@@ -843,9 +847,18 @@ export async function findSimilarImages(files: FileMeta[], threshold?: number): 
         imgs.length >= 2
           ? [{ files: imgs.slice(0, 2).map((f, i) => ({ ...f, mtime: f.mtime ?? 0, width: i ? 1600 : 4032, height: i ? 1200 : 3024, distance: i * 3 })) }]
           : [];
-      return { groups, scanned: imgs.length, failed: 0, truncated: false };
+      return { groups, blurry: [], dark: [], scanned: imgs.length, failed: 0, truncated: false };
     }
     throw e;
+  }
+}
+
+/** Zalo PC "Zalo Received Files" folders found on this computer. */
+export async function zaloFolders(): Promise<{ path: string; size: number }[]> {
+  try {
+    return await invoke<{ path: string; size: number }[]>("zalo_folders");
+  } catch {
+    return import.meta.env.DEV ? [{ path: "/Users/mac/Documents/Zalo Received Files", size: 12_400_000_000 }] : [];
   }
 }
 
