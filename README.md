@@ -1234,3 +1234,13 @@ npm run tauri icon src-tauri/icons/source.png
 > 47/47 (gồm 8 ca JSON AI xấu/độc), test Rust parse_command với Ollama giả lập, test voice (PCM, lọc "[âm nhạc]",
 > từ chối model hỏng/âm thanh ngắn), whisper.cpp biên dịch được, Playwright micro giả (ghi → chữ → mở đúng công
 > cụ). **Chưa kiểm được** nhận giọng thật (mạng máy ảo chặn tải mô hình) và quyền micro trong WebView mac/Windows.
+
+> **Đợt 6a: Tìm file nhanh toàn máy (cả Lite và Full).** `finder.rs`: danh mục TÊN file của cả thư mục người
+> dùng (bỏ thư mục ẩn, Library/AppData, node_modules, gói .app/.photoslibrary…, không theo symlink, tối đa 400k mục),
+> lập nền ở luồng riêng khi mở ô tìm lần đầu, làm mới sau 10 phút. Tìm trong bộ nhớ: mọi từ phải có trong tên, bỏ dấu
+> (cả tên NFD của macOS), xếp theo khớp đúng tên / đầu tên / nguyên từ + mới sửa gần đây + nông hơn. Mở: phím tắt
+> toàn máy ⌘⇧Space (Windows Ctrl+Shift+Space, bật/tắt trong Cài đặt — báo lỗi nếu app khác chiếm), ⌘K/Ctrl+K trong
+> app, nút "Tìm file" ở Trang chủ, hoặc gõ "tìm file hợp đồng thuê nhà" / "file báo cáo quý 3 ở đâu". Enter mở file,
+> ⌘/Ctrl+Enter hiện trong thư mục. Verify: test Rust finder (bỏ đúng thư mục cấm, khớp tên NFD, xếp hạng, giới hạn),
+> **41/41 test Rust**, intent 50/50, svelte-check, Playwright (⌘K, gõ, ↑↓, Esc, lệnh "tìm file…").
+> Cập nhật tự động và ký số bộ cài: cần quyết định/chứng thư của chủ app — chưa làm.

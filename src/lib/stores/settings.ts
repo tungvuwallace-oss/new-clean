@@ -65,6 +65,39 @@ export async function refreshOllama(): Promise<void> {
   void import("./capability").then((m) => m.refreshCapability());
 }
 
+/** System-wide quick-search shortcut (⌘⇧Space / Ctrl+Shift+Space). On by default. */
+export const searchShortcut = writable<boolean>(true);
+export const searchShortcutError = writable<string>("");
+
+export async function applySearchShortcut(): Promise<void> {
+  try {
+    const saved = await store?.get<boolean>("searchShortcut");
+    if (saved !== undefined && saved !== null) searchShortcut.set(saved);
+  } catch {
+    /* ignore */
+  }
+  await setSearchShortcutOn(get(searchShortcut), false);
+}
+
+export async function setSearchShortcutOn(v: boolean, save = true): Promise<void> {
+  const { setSearchShortcut } = await import("../bridge");
+  searchShortcut.set(v);
+  searchShortcutError.set("");
+  try {
+    await setSearchShortcut(v);
+  } catch (e) {
+    searchShortcutError.set(String(e).replace(/^Error:\s*/, ""));
+  }
+  if (save && store) {
+    try {
+      await store.set("searchShortcut", v);
+      await store.save();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
 async function persist(): Promise<void> {
   if (!store) return;
   try {

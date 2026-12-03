@@ -9,6 +9,9 @@
     refreshOllama,
     setAiEnabled,
     setAiModel,
+    searchShortcut,
+    searchShortcutError,
+    setSearchShortcutOn,
   } from "../stores/settings";
   import { ocrStatus } from "../bridge";
   import { onMount } from "svelte";
@@ -202,6 +205,18 @@
     </section>
 
     {/if}
+
+    <section class="block">
+      <div class="block-head"><h2>{$t("qs.setTitle")}</h2></div>
+      <label class="row toggle">
+        <span>
+          <span class="label">{$t("qs.setLabel")}</span>
+          <span class="sub">{$t("qs.setDesc")}</span>
+        </span>
+        <input type="checkbox" checked={$searchShortcut} onchange={(e) => setSearchShortcutOn((e.target as HTMLInputElement).checked)} />
+      </label>
+      {#if $searchShortcutError}<p class="disclaimer">{$searchShortcutError}</p>{/if}
+    </section>
 
     <section class="block">
       <div class="block-head">

@@ -5,7 +5,7 @@
   import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder, aiParseCommand, voiceStatus, voiceDownload, voiceTranscribe, onVoiceProgress } from "../bridge";
   import { micSupported, startRecording, type Recording } from "../mic";
   import { t, tr } from "../i18n";
-  import { section, route, openTool, openCleaner } from "../stores/ui";
+  import { section, route, openTool, openCleaner, quickSearch } from "../stores/ui";
   import { appMode, ollama, aiModel } from "../stores/settings";
   import { homeInput } from "../stores/homechat";
   import { parseIntent, intentFromAi, type Intent } from "../intent";
@@ -122,6 +122,7 @@
     }
     if (it.kind === "tool") openTool(it.tool, it.mode, it.opts);
     else if (it.kind === "section") section.set(it.section);
+    else if (it.kind === "search") quickSearch.set(it.q);
     else if (it.kind === "clean") openCleaner(await knownFolder(it.place ?? "downloads"), it.view);
     else if (it.kind === "zalo") {
       const z = await zaloFolders();
@@ -172,6 +173,10 @@
   <div class="inner">
     <div class="top">
       <span class="local"><span class="dot"></span>{$t("status.local")}</span>
+      <button class="find" onclick={() => quickSearch.set("")}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+        {$t("qs.button")} <kbd>{navigator.platform.includes("Mac") ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
     </div>
 
     <div class="greet">
@@ -264,6 +269,8 @@
   .ask input::placeholder { color: #9aa7c7; }
   .send { width: 48px; height: 48px; border-radius: 14px; border: none; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 14px var(--accent-glow); }
   .send:disabled { opacity: 0.5; box-shadow: none; cursor: default; }
+  .find { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(13, 20, 36, 0.55); color: #dbe6ff; font-size: 14px; }
+  .find kbd { font-family: inherit; font-size: 12px; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.1); color: #b9c7e8; }
   .mic { width: 48px; height: 48px; border-radius: 14px; border: 1px solid var(--line-strong); background: transparent; color: #cfe0ff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .mic.on { background: #b42318; border-color: #b42318; color: #fff; animation: pulse 1.2s ease-in-out infinite; }
   .mic:disabled { opacity: 0.5; }

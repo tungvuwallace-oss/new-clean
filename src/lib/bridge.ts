@@ -1072,6 +1072,34 @@ export async function toolInvoices(paths: string[]): Promise<ToolResult & { dupl
   return { outputs: [r.excel, r.out_dir], skipped: r.skipped, bytes_in: 0, bytes_out: 0, count: r.count, duplicates: r.duplicates, total_text: r.total_text };
 }
 
+/** Quick file search (names, whole home folder; the index builds in the background). */
+export interface FileHit { path: string; name: string; size: number; mtime: number; dir: boolean }
+export const quickSearchFiles = (q: string) =>
+  tool<{ hits: FileHit[]; indexing: boolean; indexed: number }>("quick_search", { q }, () => {
+    const all: FileHit[] = [
+      { path: "/Users/mac/Documents/Hợp đồng/Hợp đồng thuê nhà 2025.pdf", name: "Hợp đồng thuê nhà 2025.pdf", size: 820_000, mtime: 1_760_000_000, dir: false },
+      { path: "/Users/mac/Documents/Hợp đồng", name: "Hợp đồng", size: 0, mtime: 1_750_000_000, dir: true },
+      { path: "/Users/mac/Downloads/hop_dong_mua_xe.docx", name: "hop_dong_mua_xe.docx", size: 54_000, mtime: 1_700_000_000, dir: false },
+    ];
+    const f = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/[_.-]/g, " ");
+    const w = f(q).split(/\s+/).filter(Boolean);
+    return { hits: w.length ? all.filter((h) => w.every((x) => f(h.name).includes(x))) : [], indexing: false, indexed: 48_213 };
+  });
+/** Turn the system-wide ⌘⇧Space / Ctrl+Shift+Space shortcut on or off. */
+export const setSearchShortcut = (enabled: boolean) => tool<boolean>("set_search_shortcut", { enabled }, () => enabled);
+/** Open a file with its default app. */
+export async function openFilePath(path: string): Promise<void> {
+  const { openPath } = await import("@tauri-apps/plugin-opener");
+  await openPath(path);
+}
+export async function onQuickSearchShortcut(cb: () => void): Promise<UnlistenFn> {
+  try {
+    return await listen("quick-search", () => cb());
+  } catch {
+    return () => {};
+  }
+}
+
 /** Full: offline voice input (whisper.cpp). */
 export interface VoiceStatus { available: boolean; model_ready: boolean; model_path: string; download_mb: number }
 export const voiceStatus = () =>

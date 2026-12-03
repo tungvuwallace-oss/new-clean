@@ -8,6 +8,7 @@ export type Intent =
   | { kind: "section"; section: Section }
   | { kind: "clean"; place?: Place; view?: CleanView }
   | { kind: "zalo"; view?: CleanView }
+  | { kind: "search"; q: string }
   | { kind: "unknown" };
 
 /** Lowercase, strip Vietnamese accents, collapse spaces. */
@@ -133,6 +134,13 @@ export function parseIntent(input: string): Intent {
   if (has(t, "nen", "zip", "7z", "rar")) return { kind: "tool", tool: "archive", mode: "zip" };
   if (has(t, "don", "trung", "rac", "file lon", "giai phong", "clean", "duplicate") || (place && cleanWord))
     return place ? { kind: "clean", place } : { kind: "clean" };
+  // "tìm file hợp đồng thuê nhà", "file báo cáo quý 3 ở đâu" → quick search (not "tìm hiểu …").
+  const find = /^(?:tim kiem|tim|kiem|search|find)\s+(?!hieu\b)(?:(?:cac |nhung )?(?:file|tep|thu muc|folder|tai lieu)\s+)?(?:ten\s+(?:la\s+)?)?(.+)$/.exec(t)
+    ?? /^(?:file|tep|thu muc|folder)\s+(.+?)\s+(?:o|nam o|de o)\s+dau\b/.exec(t);
+  if (find) {
+    const q = find[1].replace(/\s+(?:o|nam o|de o)\s+dau.*$/, "").replace(/\s+(?:trong may|tren may)$/, "").trim();
+    if (q) return { kind: "search", q };
+  }
   if (has(t, "sap xep", "phan loai", "gom", "sort", "xep")) return { kind: "section", section: "topics" };
   if (has(t, "cai dat", "setting")) return { kind: "section", section: "settings" };
   if (has(t, "cong cu", "tool")) return { kind: "section", section: "tools" };

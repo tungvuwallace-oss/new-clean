@@ -17,7 +17,7 @@ _Lập 2026-12-03. Nguyên tắc chia bản: **Lite = mọi thứ không cần A
 | 3 | **Két sắt riêng tư**: thư mục mã hoá bằng mật khẩu; tìm file nhạy cảm theo tên/vị trí | ✓ | Nhận diện file nhạy cảm theo **nội dung** (OCR: CCCD, sao kê…) | xong (Lite: theo tên; Full/OCR: chờ) |
 | 4 | **Hoá đơn điện tử**: đọc XML hoá đơn (chuẩn TCT), đặt tên, xếp theo tháng/nhà cung cấp, xuất Excel tổng hợp | ✓ (XML) | Đọc hoá đơn **PDF/ảnh** (OCR + AI) | Lite xong, Full chờ |
 | 5 | **Nói là làm**: ô lệnh hiểu nhiều câu hơn | ✓ (quy tắc) | **Giọng nói tiếng Việt offline** (Whisper) + hiểu câu tự do bằng AI local | xong (giọng nói cần thử trên máy thật) |
-| 6 | **Tìm file nhanh toàn máy** bằng phím tắt (kiểu Everything/Spotlight) | ✓ | Tìm theo nội dung (đã có ở Hỏi tài liệu) | chờ |
+| 6 | **Tìm file nhanh toàn máy** bằng phím tắt (kiểu Everything/Spotlight) | ✓ | Tìm theo nội dung (đã có ở Hỏi tài liệu) | Lite xong (phím tắt toàn máy cần thử trên máy thật) |
 | 6 | **Tự cập nhật phiên bản** | ✓ | | cần quyết định nơi đặt bản cập nhật (repo đang private) |
 | 6 | **Ký số app** (Apple Developer ID + notarize; chứng chỉ code signing Windows) | ✓ | | **cần tài khoản/chứng chỉ của chủ dự án** |
 

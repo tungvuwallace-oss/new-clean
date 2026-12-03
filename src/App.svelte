@@ -20,6 +20,7 @@
   import ToolsView from "./lib/components/ToolsView.svelte";
   import HomeView from "./lib/components/HomeView.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
+  import QuickSearch from "./lib/components/QuickSearch.svelte";
   import { showOnboarding } from "./lib/stores/onboarding";
   import { isOnboarded } from "./lib/bridge";
 
@@ -37,6 +38,7 @@
     // Automatic sort rules + activity history (no AI — both modes).
     void import("./lib/stores/activity").then((m) => m.startRuleRunner());
     void initSettings().then(() => {
+      void import("./lib/stores/settings").then((m) => m.applySearchShortcut());
       const mode = get(appMode);
       if (mode === "lite") {
         section.set("home");
@@ -47,6 +49,7 @@
   });
 </script>
 
+<QuickSearch />
 <div class="shell">
   {#if $section === "notebooks"}<Toolbar />{/if}
   <div class="body">

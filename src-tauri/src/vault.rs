@@ -417,7 +417,7 @@ pub struct SensitiveFile {
     pub kind: String,
 }
 
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::new();
     for c in s.to_lowercase().chars() {
         let base = match c {

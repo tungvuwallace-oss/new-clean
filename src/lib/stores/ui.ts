@@ -29,6 +29,9 @@ export type Place = "downloads" | "desktop" | "documents" | "pictures";
 /** Ask CleanerView to scan this folder right away ("Dọn nhanh"), optionally opening one list. */
 export const cleanRequest = writable<{ folder: string; view?: CleanView } | null>(null);
 
+/** Quick file search overlay: null = closed, otherwise the starting query. */
+export const quickSearch = writable<string | null>(null);
+
 export function openTool(tool: ToolId, mode: ToolMode, opts?: ToolOpts): void {
   toolRequest.set(opts ? { tool, mode, opts } : { tool, mode });
   section.set("tools");

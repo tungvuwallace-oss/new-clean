@@ -14,6 +14,7 @@ mod dossier;
 mod transfer;
 mod vault;
 mod invoice;
+mod finder;
 #[cfg(feature = "ai")]
 mod voice;
 #[cfg(feature = "ai")]
@@ -1610,6 +1611,38 @@ fn voice_transcribe(pcm: String, app: tauri::AppHandle) -> Result<String, String
         let _ = (app, pcm);
         Err("Bản Lite không có nhập giọng nói.".into())
     }
+}
+
+/// Quick file search (names) across the home folder; index builds in the background.
+#[tauri::command(async)]
+fn quick_search(q: String, app: tauri::AppHandle) -> finder::SearchResult {
+    let roots = finder::default_roots(app.path().home_dir().ok().as_deref());
+    finder::query(roots, &q, 60)
+}
+
+/// The system-wide shortcut for quick search (⌘⇧Space / Ctrl+Shift+Space).
+fn search_shortcut() -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+    #[cfg(target_os = "macos")]
+    let m = Modifiers::SUPER | Modifiers::SHIFT;
+    #[cfg(not(target_os = "macos"))]
+    let m = Modifiers::CONTROL | Modifiers::SHIFT;
+    Shortcut::new(Some(m), Code::Space)
+}
+
+/// Turn the system-wide quick-search shortcut on/off (a setting; another app may already own it).
+#[tauri::command]
+fn set_search_shortcut(enabled: bool, app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let gs = app.global_shortcut();
+    let sc = search_shortcut();
+    let on = gs.is_registered(sc);
+    if enabled && !on {
+        gs.register(sc).map_err(|e| format!("Phím tắt đang được ứng dụng khác dùng: {e}"))?;
+    } else if !enabled && on {
+        gs.unregister(sc).map_err(|e| e.to_string())?;
+    }
+    Ok(enabled)
 }
 
 /// Full: free-form command → structured action (validated again in the UI).
@@ -3368,6 +3401,21 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(
+            // Quick file search from anywhere: brings BIZZTALK forward with the search box open.
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.unminimize();
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                        let _ = app.emit("quick-search", ());
+                    }
+                })
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir).ok();
@@ -3480,6 +3528,8 @@ pub fn run() {
             find_sensitive_files,
             tool_invoices,
             ai_parse_command,
+            quick_search,
+            set_search_shortcut,
             voice_status,
             voice_download,
             voice_transcribe,
