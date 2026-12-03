@@ -125,9 +125,9 @@
         <span class="tt">{$t("bz.t_study")}</span>
         <span class="ts">{$appMode === "full" ? $t("bz.t_studySub") : $t("bz.t_studyLite")}</span>
       </button>
-      <button class="tile" onclick={() => section.set("tools")}>
-        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7" stroke="#1FA971" stroke-width="2" fill="none" /><rect x="2.5" y="7" width="19" height="13" rx="2.5" fill="#22B573" /><rect x="2.5" y="11.2" width="19" height="1.8" fill="#1A9663" /><rect x="10.4" y="10.4" width="3.2" height="3.4" rx="0.7" fill="#fff" /></svg>
-        <span class="tt">{$t("bz.t_office")}</span><span class="ts">{$t("bz.t_officeSub")}</span>
+      <button class="tile" onclick={() => openTool("dossier", "dossier")}>
+        <svg aria-hidden="true" width="40" height="40" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="15" rx="2" fill="#F5B83D" /><path d="M7 3h10a2 2 0 0 1 2 2v13" stroke="#FFD983" stroke-width="1.8" fill="none" stroke-linecap="round" /><circle cx="9.5" cy="12" r="2" fill="#fff" /><path d="M6.3 18c.6-1.7 1.8-2.6 3.2-2.6s2.6.9 3.2 2.6z" fill="#fff" /></svg>
+        <span class="tt">{$t("bz.t_dossier")}</span><span class="ts">{$t("bz.t_dossierSub")}</span>
       </button>
     </div>
 

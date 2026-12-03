@@ -946,6 +946,34 @@ export async function downloadsFolder(): Promise<string | null> {
   }
 }
 
+export interface WatermarkOptions {
+  text: string;
+  opacity?: number;
+  color?: "gray" | "red" | "blue";
+}
+export type TargetResult = ToolResult & { reached: boolean };
+
+/** Diagonal repeated text over images / PDF pages ("Chỉ dùng để nộp hồ sơ tại …"). */
+export const toolWatermark = (paths: string[], options: WatermarkOptions) =>
+  tool<ToolResult>("tool_watermark", { paths, options }, () =>
+    devTool(paths.map((p) => p.replace(/\.(\w+)$/, " (dong dau).$1")), paths.length));
+/** Compress PDFs / images to fit under `targetBytes`. */
+export const toolCompressTarget = (paths: string[], targetBytes: number) =>
+  tool<TargetResult>("tool_compress_target", { paths, targetBytes }, () => ({
+    ...devTool(paths.map((p) => p.replace(/\.(\w+)$/, " (duoi 2 MB).$1")), paths.length),
+    reached: true,
+  }));
+/** Photos of papers + PDFs → one dossier PDF (clean-up, watermark, size cap). */
+export const toolDossier = (
+  paths: string[],
+  options: { enhance: boolean; grayscale: boolean; watermark?: WatermarkOptions | null; target_bytes?: number | null; name?: string },
+) =>
+  tool<TargetResult>("tool_dossier", { paths, options }, () => ({
+    ...devTool(["/Users/mac/Downloads/" + (options.name || "Ho so") + ".pdf"], paths.length),
+    bytes_out: 1_400_000,
+    reached: true,
+  }));
+
 export async function onToolProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
   try {
     return await listen<{ done: number; total: number }>("tool-progress", (e) => cb(e.payload));

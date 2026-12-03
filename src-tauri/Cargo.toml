@@ -46,6 +46,8 @@ lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] 
 flate2 = "1"
 tar = "0.4"
 sevenz-rust2 = { version = "0.27", default-features = false, features = ["util"] }
+# Watermark text rendering (dossier.rs) with the bundled DejaVu Sans Bold.
+ab_glyph = "0.2"
 
 # Disk usage for the home screen (statvfs / GetDiskFreeSpaceExW). Both crates
 # are already in the dependency tree.
@@ -54,6 +56,10 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
+
+[dev-dependencies]
+# Tests build .7z fixtures; the app itself only extracts.
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["util", "compress"] }
 
 [features]
 # "ai" = Full flavor (semantic search, topic sort, chat). Lite = Clean + Sort only:

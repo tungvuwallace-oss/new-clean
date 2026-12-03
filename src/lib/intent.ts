@@ -29,8 +29,11 @@ export function parseIntent(input: string): Intent {
   const img = has(t, "anh", "hinh", "photo", "image", "jpg", "png");
   const doc = has(t, "word", "doc", "docx", "excel", "xls", "xlsx", "powerpoint", "ppt", "pptx", "van ban", "tai lieu");
 
+  if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) return { kind: "tool", tool: "watermark", mode: "watermark" };
   if (has(t, "giai nen", "unzip", "extract", "mo file nen")) return { kind: "tool", tool: "archive", mode: "unzip" };
-  if (pdf && has(t, "gop", "merge", "ghep")) return { kind: "tool", tool: "pdf", mode: "merge" };
+  if (!pdf && !img && has(t, "nen thu muc", "nen file", "zip", "7z")) return { kind: "tool", tool: "archive", mode: "zip" };
+  if (has(t, "ho so", "nop online", "nop truc tuyen", "dich vu cong", "chup giay to", "scan", "quet giay")) return { kind: "tool", tool: "dossier", mode: "dossier" };
+  if (pdf && !img && has(t, "gop", "merge", "ghep")) return { kind: "tool", tool: "pdf", mode: "merge" };
   if (pdf && has(t, "tach", "split")) return { kind: "tool", tool: "pdf", mode: "split" };
   if (pdf && has(t, "xoay", "rotate")) return { kind: "tool", tool: "pdf", mode: "rotate" };
   if (pdf && has(t, "lay trang", "trich", "cat trang")) return { kind: "tool", tool: "pdf", mode: "extract" };

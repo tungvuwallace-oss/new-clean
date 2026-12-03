@@ -8,9 +8,9 @@ export const section = writable<Section>("home");
 export const route = writable<"home" | "session">("home");
 
 /** Tool ids/modes understood by ToolsView. */
-export type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall";
+export type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark";
 export type ToolMode =
-  | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall";
+  | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark";
 
 /** Ask ToolsView to open a specific tool (from the home screen or the command box). */
 export const toolRequest = writable<{ tool: ToolId; mode: ToolMode } | null>(null);

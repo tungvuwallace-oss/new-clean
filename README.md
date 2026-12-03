@@ -1175,3 +1175,17 @@ npm run tauri icon src-tauri/icons/source.png
 > vào Applications trước khi mở (mở thẳng trong .dmg cũng báo "damaged"), quy trình Open Anyway của macOS
 > 15, `xattr -cr` làm dự phòng. Muốn mở không cảnh báo: cần tài khoản Apple Developer (99 USD/năm) để ký
 > Developer ID + notarize trong CI. Chưa kiểm trên Mac thật.
+
+> **Đợt 1 lộ trình (LO-TRINH-TINH-NANG.md): giấy tờ — `dossier.rs`, cả Lite và Full.**
+> (1) **Đóng dấu bản sao**: chữ chéo 30° lặp dày, mờ (xám/đỏ/xanh), tuỳ chọn thêm ngày; vẽ bằng font
+> DejaVu Sans Bold đóng gói kèm (đủ dấu tiếng Việt, giấy phép trong `assets/fonts`); với PDF là lớp ảnh trong
+> suốt (SMask) phủ lên mỗi trang, nội dung cũ bọc q/Q. (2) **Hồ sơ nộp online**: ảnh (cả HEIC) + PDF theo thứ
+> tự → "làm nét giấy tờ" (cắt nền theo Otsu + lùi 1%, cân bằng từng kênh màu cho giấy trắng, tuỳ chọn đen
+> trắng) → một PDF → tuỳ chọn đóng dấu → **dưới X MB** (500 KB/1/2/5 MB). (3) **Nén về dung lượng mục
+> tiêu** cho PDF/ảnh: nén lại ảnh bên trong PDF bằng Rust (giảm cạnh + JPEG theo thang 8 mức), Ghostscript
+> /screen nếu có và vẫn chưa đạt; không đạt thì giữ bản nhỏ nhất và báo rõ. (4) **HEIC**: macOS qua `sips`,
+> Windows qua WIC/HEIF extension (PowerShell, chưa kiểm). Tách lõi dùng chung trong tools.rs
+> (`image_pages_doc`, `merge_docs`). UI: 2 thẻ đầu trang Công cụ; ô Trang chủ "Hồ sơ nộp online" thay
+> "Công cụ văn phòng"; ô lệnh hiểu "đóng dấu…", "hồ sơ / dịch vụ công / chụp giấy tờ". Verify: **29/29 test
+> Rust trong crate thật** (`cargo test --no-default-features --lib`), soát mắt ảnh/PDF đóng dấu + hồ sơ qua
+> poppler, `npm run test:intent` 21/21, svelte-check, Playwright.

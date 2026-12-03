@@ -16,6 +16,9 @@
     toolShrinkImages,
     toolOfficeToPdf,
     toolPdfCompress,
+    toolWatermark,
+    toolCompressTarget,
+    toolDossier,
     officeStatus,
     onToolProgress,
     type OfficeStatus,
@@ -28,10 +31,14 @@
   import { toolRequest } from "../stores/ui";
   import { openUrl } from "@tauri-apps/plugin-opener";
 
-  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall";
-  type Mode = "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall";
+  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark";
+  type Mode =
+    | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall"
+    | "dossier" | "watermark";
 
-  const IMG = [{ name: "Ảnh", extensions: ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"] }];
+  const IMG_EXT = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic", "heif"];
+  const IMG = [{ name: "Ảnh", extensions: IMG_EXT }];
+  const IMG_PDF = [{ name: "Ảnh & PDF", extensions: [...IMG_EXT, "pdf"] }];
   const PDF = [{ name: "PDF", extensions: ["pdf"] }];
   const ARCHIVE = [{ name: "File nén", extensions: ["zip", "gz", "tgz", "7z"] }];
   const OFFICE = [{ name: "Word, Excel, PowerPoint", extensions: ["doc", "docx", "odt", "rtf", "txt", "xls", "xlsx", "ods", "csv", "ppt", "pptx", "odp"] }];
@@ -39,6 +46,8 @@
   const GS_URL = "https://ghostscript.com/releases/gsdnld.html";
 
   const CARDS: { id: ToolId; mode: Mode; fg: string; color: string; tint: string }[] = [
+    { id: "dossier", mode: "dossier", fg: "#FFD983", color: "#A16207", tint: "rgba(245, 184, 61, 0.18)" },
+    { id: "watermark", mode: "watermark", fg: "#FF9EC4", color: "#BE185D", tint: "rgba(236, 72, 153, 0.16)" },
     { id: "archive", mode: "zip", fg: "#6EE7A0", color: "#2F6F4F", tint: "rgba(59, 165, 92, 0.16)" },
     { id: "img2pdf", mode: "img2pdf", fg: "#8EC0FF", color: "#2B5FAD", tint: "rgba(92, 162, 247, 0.16)" },
     { id: "pdf", mode: "merge", fg: "#FF8A8A", color: "#B03A2E", tint: "rgba(229, 72, 77, 0.16)" },
@@ -53,6 +62,8 @@
     shrink: ["shrink"],
     office: ["office"],
     pdfsmall: ["pdfsmall"],
+    dossier: ["dossier"],
+    watermark: ["watermark"],
   };
 
   let tool = $state<ToolId | null>(null);
@@ -73,6 +84,31 @@
   let toJpeg = $state(true);
   let replace = $state(false);
   let pdfLevel = $state<"strong" | "medium" | "light">("medium");
+  /** 0 = by level; otherwise maximum bytes. */
+  let pdfTarget = $state(0);
+
+  // Watermark / dossier
+  const WM_SAMPLES = ["tools.wmSample1", "tools.wmSample2", "tools.wmSample3"];
+  let wmText = $state("");
+  let wmDate = $state(true);
+  let wmColor = $state<"gray" | "red" | "blue">("gray");
+  let dosEnhance = $state(true);
+  let dosGray = $state(false);
+  let dosWm = $state(false);
+  let dosTarget = $state(2 * 1024 * 1024);
+  let dosName = $state("");
+  const MB = 1024 * 1024;
+  const TARGETS = [500 * 1024, MB, 2 * MB, 5 * MB];
+  function sizeLabel(b: number): string {
+    return b >= MB ? `${b / MB} MB` : `${Math.round(b / 1024)} KB`;
+  }
+  function today(): string {
+    const d = new Date();
+    return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
+  }
+  const wmFinal = $derived(
+    (wmText.trim() + (wmText.trim() && wmDate ? ` — ${today()}` : "")).normalize("NFC"),
+  );
 
   // Helper programs for Word→PDF (LibreOffice / MS Office) and strong PDF compression (Ghostscript).
   let helpers = $state<OfficeStatus | null>(null);
@@ -90,16 +126,23 @@
   const canConvert = $derived(!!helpers && (!!helpers.soffice || helpers.ms_office.length > 0));
 
   const single = $derived(mode === "extract" || mode === "split" || mode === "rotate");
-  const ordered = $derived(mode === "merge" || mode === "img2pdf");
+  const ordered = $derived(mode === "merge" || mode === "img2pdf" || mode === "dossier");
   const filters = $derived(
-    mode === "unzip" ? ARCHIVE : mode === "img2pdf" || mode === "shrink" ? IMG : mode === "office" ? OFFICE : mode === "zip" ? undefined : PDF,
+    mode === "unzip" ? ARCHIVE
+    : mode === "img2pdf" || mode === "shrink" ? IMG
+    : mode === "dossier" || mode === "watermark" ? IMG_PDF
+    : mode === "office" ? OFFICE
+    : mode === "zip" ? undefined
+    : PDF,
   );
   const canRun = $derived(
     !running &&
       (mode !== "office" || canConvert) &&
       files.length > 0 &&
       (mode !== "merge" || files.length >= 2) &&
-      (mode !== "extract" || pages.trim().length > 0),
+      (mode !== "extract" || pages.trim().length > 0) &&
+      (mode !== "watermark" || wmText.trim().length > 0) &&
+      (mode !== "dossier" || !dosWm || wmText.trim().length > 0),
   );
 
   function baseName(p: string): string {
@@ -187,7 +230,16 @@
           : mode === "extract" ? await toolPdfExtract(files[0], pages)
           : mode === "split" ? await toolPdfSplit(files[0])
           : mode === "office" ? await toolOfficeToPdf(files)
-          : mode === "pdfsmall" ? await toolPdfCompress(files, pdfLevel)
+          : mode === "pdfsmall" ? (pdfTarget > 0 ? await toolCompressTarget(files, pdfTarget) : await toolPdfCompress(files, pdfLevel))
+          : mode === "watermark" ? await toolWatermark(files, { text: wmFinal, color: wmColor })
+          : mode === "dossier"
+            ? await toolDossier(files, {
+                enhance: dosEnhance,
+                grayscale: dosGray,
+                watermark: dosWm ? { text: wmFinal, color: wmColor } : null,
+                target_bytes: dosTarget > 0 ? dosTarget : null,
+                name: dosName.trim() || undefined,
+              })
           : await toolPdfRotate(files[0], degrees, pages);
         result = r;
         if (r.outputs.length) record(r.outputs[0], r.count, `${$t("tools.m_" + mode)} → ${baseName(r.outputs[0])}`);
@@ -207,6 +259,7 @@
   const resultLine = $derived.by(() => {
     if (!result) return "";
     const p = { n: result.count, in: formatBytes(result.bytes_in), out: formatBytes(result.bytes_out) };
+    if (mode === "pdfsmall" && pdfTarget > 0) return tr("tools.res_target", { ...p, target: sizeLabel(pdfTarget) });
     return tr("tools.res_" + mode, p);
   });
   const shrinkLine = $derived.by(() => {
@@ -237,7 +290,11 @@
         {#each CARDS as c (c.id)}
           <div class="card">
             <span class="ic" style:color={c.fg} style:background={c.tint} aria-hidden="true">
-              {#if c.id === "archive"}
+              {#if c.id === "dossier"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="15" rx="2"></rect><path d="M7 3h10a2 2 0 0 1 2 2v13"></path><circle cx="9.5" cy="12" r="2"></circle><path d="M6.5 17.5c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4"></path></svg>
+              {:else if c.id === "watermark"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="m6 16 12-8"></path><path d="m6 11 6-4M12 17l6-4"></path></svg>
+              {:else if c.id === "archive"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M12 3v2M12 7v2M12 11v2"></path><rect x="10" y="14" width="4" height="4" rx="1"></rect></svg>
               {:else if c.id === "img2pdf"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="11" height="9" rx="1.5"></rect><path d="m3 12 3-3 3 3"></path><path d="M14 9h2l4 4v7H10v-4"></path><path d="M16 9v4h4"></path></svg>
@@ -370,7 +427,58 @@
           </div>
           <label class="check"><input type="checkbox" bind:checked={toJpeg} disabled={running} /> {$t("tools.toJpeg")}</label>
           <label class="check"><input type="checkbox" bind:checked={replace} disabled={running} /> {$t("tools.replace")}</label>
-        {:else if mode === "pdfsmall" && helpers?.gs}
+        {:else if mode === "watermark" || mode === "dossier"}
+          {#if mode === "dossier"}
+            <label class="check"><input type="checkbox" bind:checked={dosEnhance} disabled={running} /> {$t("tools.dosEnhance")}</label>
+            <label class="check"><input type="checkbox" bind:checked={dosGray} disabled={running} /> {$t("tools.dosGray")}</label>
+            <p class="opt-label">{$t("tools.dosTarget")}</p>
+            <div class="choices" role="radiogroup" aria-label={$t("tools.dosTarget")}>
+              {#each [...TARGETS, 0] as tb (tb)}
+                <label class="choice" class:on={dosTarget === tb}>
+                  <input type="radio" name="dtarget" value={tb} bind:group={dosTarget} disabled={running} />
+                  {tb > 0 ? tr("tools.under", { size: sizeLabel(tb) }) : $t("tools.noLimit")}
+                </label>
+              {/each}
+            </div>
+            <label class="field wide">
+              <span>{$t("tools.dosName")}</span>
+              <input type="text" bind:value={dosName} placeholder={$t("tools.dosNamePh")} disabled={running} />
+            </label>
+            <label class="check"><input type="checkbox" bind:checked={dosWm} disabled={running} /> {$t("tools.dosWm")}</label>
+          {/if}
+          {#if mode === "watermark" || dosWm}
+            <label class="field wide">
+              <span>{$t("tools.wmText")}</span>
+              <input type="text" bind:value={wmText} placeholder={$t("tools.wmPh")} disabled={running} />
+            </label>
+            <div class="samples">
+              {#each WM_SAMPLES as k (k)}
+                <button type="button" class="sample" disabled={running} onclick={() => (wmText = $t(k))}>{$t(k)}</button>
+              {/each}
+            </div>
+            <label class="check"><input type="checkbox" bind:checked={wmDate} disabled={running} /> {tr("tools.wmDate", { date: today() })}</label>
+            <div class="choices" role="radiogroup" aria-label={$t("tools.wmColor")}>
+              {#each ["gray", "red", "blue"] as c (c)}
+                <label class="choice" class:on={wmColor === c}>
+                  <input type="radio" name="wmc" value={c} bind:group={wmColor} disabled={running} />
+                  <span class="swatch sw-{c}"></span>{$t("tools.wmc_" + c)}
+                </label>
+              {/each}
+            </div>
+            {#if wmFinal}<p class="wm-preview">“{wmFinal}”</p>{/if}
+          {/if}
+        {:else if mode === "pdfsmall"}
+          <p class="opt-label">{$t("tools.pdfGoal")}</p>
+          <div class="choices" role="radiogroup" aria-label={$t("tools.pdfGoal")}>
+            <label class="choice" class:on={pdfTarget === 0}><input type="radio" name="ptarget" value={0} bind:group={pdfTarget} disabled={running} />{$t("tools.byLevel")}</label>
+            {#each TARGETS as tb (tb)}
+              <label class="choice" class:on={pdfTarget === tb}>
+                <input type="radio" name="ptarget" value={tb} bind:group={pdfTarget} disabled={running} />
+                {tr("tools.under", { size: sizeLabel(tb) })}
+              </label>
+            {/each}
+          </div>
+          {#if pdfTarget === 0 && helpers?.gs}
           <div class="choices" role="radiogroup" aria-label={$t("tools.pdfLevel")}>
             {#each ["strong", "medium", "light"] as l (l)}
               <label class="choice" class:on={pdfLevel === l}>
@@ -379,6 +487,7 @@
               </label>
             {/each}
           </div>
+          {/if}
         {:else}
           <p class="hint">{$t("tools.noOptions")}</p>
         {/if}
@@ -488,4 +597,13 @@
   .outs { list-style: none; padding: 0 !important; display: flex; flex-direction: column; gap: 6px; margin: 8px 0 12px !important; }
   .outs li { display: flex; align-items: center; gap: 10px; }
   .reveal { min-height: 36px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--panel); font-size: 14px; color: var(--ink); cursor: pointer; }
+  .field.wide input { max-width: 100%; width: 100%; }
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .sample { min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--line-strong); background: var(--bg); color: var(--ink-soft); font-size: 14px; cursor: pointer; text-align: left; }
+  .sample:hover { color: var(--ink); border-color: var(--accent); }
+  .swatch { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+  .sw-gray { background: #8a8a8a; }
+  .sw-red { background: #e05252; }
+  .sw-blue { background: #4a7bea; }
+  .wm-preview { margin: 0; padding: 10px 14px; border-radius: 10px; background: var(--bg); font-size: 15px; font-weight: 600; color: #f0a6a6; transform: rotate(-2deg); align-self: flex-start; }
 </style>

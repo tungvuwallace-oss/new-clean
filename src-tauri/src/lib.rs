@@ -10,6 +10,7 @@ mod cleaner;
 mod similar;
 mod tools;
 mod office;
+mod dossier;
 #[cfg(feature = "ai")]
 mod embed;
 // Lite flavor: same API, no ONNX Runtime/model — every call reports "not available".
@@ -905,6 +906,24 @@ fn disk_usage_of(path: &Path) -> Result<DiskUsage, String> {
         return Err(std::io::Error::last_os_error().to_string());
     }
     Ok(DiskUsage { total, free: avail })
+}
+
+/// Watermark ID copies (images / PDFs) with repeated diagonal text.
+#[tauri::command(async)]
+fn tool_watermark(paths: Vec<String>, options: dossier::WatermarkOptions, app: tauri::AppHandle) -> Result<tools::ToolResult, String> {
+    dossier::watermark_files(&to_paths(&paths), &options, &tool_progress(&app))
+}
+
+/// Compress PDFs / images to fit under `target_bytes`.
+#[tauri::command(async)]
+fn tool_compress_target(paths: Vec<String>, target_bytes: u64, app: tauri::AppHandle) -> dossier::TargetResult {
+    dossier::compress_to_target(&to_paths(&paths), target_bytes.max(50 * 1024), &tool_progress(&app))
+}
+
+/// Build one dossier PDF from photos of papers + PDFs (clean-up, watermark, size cap).
+#[tauri::command(async)]
+fn tool_dossier(paths: Vec<String>, options: dossier::DossierOptions, app: tauri::AppHandle) -> Result<dossier::TargetResult, String> {
+    dossier::build_dossier(&to_paths(&paths), &options, &tool_progress(&app))
 }
 
 /// Which helper programs the Group-2 tools can use right now.
@@ -3216,6 +3235,9 @@ pub fn run() {
             tool_shrink_images,
             office_status,
             disk_usage,
+            tool_watermark,
+            tool_compress_target,
+            tool_dossier,
             tool_office_to_pdf,
             tool_pdf_compress,
             move_to_trash,

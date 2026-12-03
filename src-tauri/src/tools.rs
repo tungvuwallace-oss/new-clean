@@ -476,14 +476,82 @@ fn extract_7z(src: &Path, dest: &Path) -> Result<usize, String> {
 // Images: shared decode helpers
 // ---------------------------------------------------------------------------
 
-pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"];
+pub const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic", "heif"];
 
 pub fn is_image(p: &Path) -> bool {
     IMAGE_EXTS.contains(&ext_lower(p).as_str())
 }
 
+/// HEIC/HEIF (iPhone photos) → a temporary JPEG using the OS's own codec:
+/// `sips` on macOS, the Windows Imaging Component (HEIF extension) on Windows.
+/// The caller deletes the returned file.
+pub(crate) fn heic_to_temp_jpeg(path: &Path) -> Result<PathBuf, String> {
+    let tmp = std::env::temp_dir().join(format!(
+        "bizztalk-heic-{}-{}.jpg",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+    ));
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("/usr/bin/sips");
+        cmd.args(["-s", "format", "jpeg", "-s", "formatOptions", "92"]).arg(path).arg("--out").arg(&tmp);
+        let ok = crate::office::run_with_timeout(cmd, std::time::Duration::from_secs(60)).map(|r| r.0).unwrap_or(false);
+        if ok && file_len(&tmp) > 0 {
+            return Ok(tmp);
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err("Không đọc được ảnh HEIC".into());
+    }
+    #[cfg(windows)]
+    {
+        const PS: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName PresentationCore
+$s = [IO.File]::OpenRead($env:BZ_IN)
+try {
+  $d = [Windows.Media.Imaging.BitmapDecoder]::Create($s, 'PreservePixelFormat', 'OnLoad')
+  $e = New-Object Windows.Media.Imaging.JpegBitmapEncoder
+  $e.QualityLevel = 92
+  $e.Frames.Add($d.Frames[0])
+  $o = [IO.File]::Create($env:BZ_OUT)
+  try { $e.Save($o) } finally { $o.Close() }
+} finally { $s.Close() }
+"#;
+        let mut cmd = std::process::Command::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", PS])
+            .env("BZ_IN", path)
+            .env("BZ_OUT", &tmp);
+        let ok = crate::office::run_with_timeout(cmd, std::time::Duration::from_secs(60)).map(|r| r.0).unwrap_or(false);
+        if ok && file_len(&tmp) > 0 {
+            return Ok(tmp);
+        }
+        let _ = fs::remove_file(&tmp);
+        return Err("Không đọc được ảnh HEIC — hãy cài \"HEIF Image Extensions\" từ Microsoft Store".into());
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (tmp, path);
+        Err("Ảnh HEIC chưa đọc được trên hệ điều hành này".into())
+    }
+}
+
+fn is_heic(path: &Path) -> bool {
+    matches!(ext_lower(path).as_str(), "heic" | "heif")
+}
+
 /// Decode an image with EXIF orientation applied (phone photos stand upright).
-fn decode_oriented(path: &Path) -> Result<image::DynamicImage, String> {
+/// HEIC goes through the OS converter first.
+pub(crate) fn decode_oriented(path: &Path) -> Result<image::DynamicImage, String> {
+    if is_heic(path) {
+        let tmp = heic_to_temp_jpeg(path)?;
+        let r = decode_oriented_raw(&tmp);
+        let _ = fs::remove_file(&tmp);
+        return r;
+    }
+    decode_oriented_raw(path)
+}
+
+fn decode_oriented_raw(path: &Path) -> Result<image::DynamicImage, String> {
     use image::ImageDecoder;
     let reader = image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
@@ -497,7 +565,7 @@ fn decode_oriented(path: &Path) -> Result<image::DynamicImage, String> {
 }
 
 /// Flatten any alpha onto white and return 8-bit RGB.
-fn to_rgb_on_white(img: &image::DynamicImage) -> image::RgbImage {
+pub(crate) fn to_rgb_on_white(img: &image::DynamicImage) -> image::RgbImage {
     if !img.color().has_alpha() {
         return img.to_rgb8();
     }
@@ -512,7 +580,7 @@ fn to_rgb_on_white(img: &image::DynamicImage) -> image::RgbImage {
     out
 }
 
-fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Result<Vec<u8>, String> {
+pub(crate) fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Result<Vec<u8>, String> {
     let mut buf = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality.clamp(30, 95))
         .encode_image(rgb)
@@ -527,7 +595,7 @@ fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Result<Vec<u8>, String> {
 /// JPEG bytes + size + PDF colour space for one image. Plain RGB/grey JPEGs
 /// with no rotation are embedded byte-for-byte (no quality loss, small file);
 /// everything else is decoded, rotated upright and re-encoded at quality 90.
-fn image_for_pdf(path: &Path) -> Result<(Vec<u8>, u32, u32, &'static str), String> {
+pub(crate) fn image_for_pdf(path: &Path) -> Result<(Vec<u8>, u32, u32, &'static str), String> {
     use image::ImageDecoder;
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let is_jpeg = bytes.starts_with(&[0xFF, 0xD8]);
@@ -551,30 +619,18 @@ fn image_for_pdf(path: &Path) -> Result<(Vec<u8>, u32, u32, &'static str), Strin
     Ok((encode_jpeg(&rgb, 90)?, w, h, "DeviceRGB"))
 }
 
-/// Put every image on its own A4 page (portrait or landscape to match the
-/// image), scaled to fit inside a small margin, centred. One output PDF next to
-/// the first image.
-pub fn images_to_pdf(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolResult, String> {
+/// One JPEG page image: bytes, width, height, PDF colour space.
+pub(crate) type PageJpeg = (Vec<u8>, u32, u32, &'static str);
+
+/// Build a PDF with every image on its own A4 page (portrait or landscape to
+/// match the image), scaled to fit inside a small margin, centred.
+pub(crate) fn image_pages_doc(pages: Vec<PageJpeg>) -> Result<lopdf::Document, String> {
     use lopdf::content::{Content, Operation};
     use lopdf::{dictionary, Document, Object, Stream};
-    if inputs.is_empty() {
-        return Err("Chưa chọn ảnh nào".into());
-    }
-    let mut res = ToolResult::default();
     let mut doc = Document::with_version("1.5");
     let pages_id = doc.new_object_id();
     let mut kids: Vec<Object> = Vec::new();
-    let total = inputs.len();
-    for (i, path) in inputs.iter().enumerate() {
-        on_progress(i, total);
-        let (jpeg, w, h, cs) = match image_for_pdf(path) {
-            Ok(x) => x,
-            Err(e) => {
-                skip(&mut res, path, e);
-                continue;
-            }
-        };
-        res.bytes_in += file_len(path);
+    for (jpeg, w, h, cs) in pages {
         let (pw, ph) = if w > h { (A4.1, A4.0) } else { A4 };
         let scale = ((pw - 2.0 * PAGE_MARGIN) / w as f32).min((ph - 2.0 * PAGE_MARGIN) / h as f32);
         let (dw, dh) = (w as f32 * scale, h as f32 * scale);
@@ -610,7 +666,6 @@ pub fn images_to_pdf(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolRe
             "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => img_id } },
         });
         kids.push(page_id.into());
-        res.count += 1;
     }
     if kids.is_empty() {
         return Err("Không ảnh nào đọc được".into());
@@ -619,6 +674,29 @@ pub fn images_to_pdf(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolRe
     doc.objects.insert(pages_id, Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => n }));
     let catalog_id = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     doc.trailer.set("Root", catalog_id);
+    Ok(doc)
+}
+
+/// Images → one PDF next to the first image.
+pub fn images_to_pdf(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolResult, String> {
+    if inputs.is_empty() {
+        return Err("Chưa chọn ảnh nào".into());
+    }
+    let mut res = ToolResult::default();
+    let mut pages = Vec::new();
+    let total = inputs.len();
+    for (i, path) in inputs.iter().enumerate() {
+        on_progress(i, total);
+        match image_for_pdf(path) {
+            Ok(p) => {
+                res.bytes_in += file_len(path);
+                res.count += 1;
+                pages.push(p);
+            }
+            Err(e) => skip(&mut res, path, e),
+        }
+    }
+    let mut doc = image_pages_doc(pages)?;
     let stem = if inputs.len() == 1 { stem_of(&inputs[0]) } else { format!("{} anh", res.count) };
     let out = save_pdf(&mut doc, &parent_of(&inputs[0]), &stem)?;
     res.bytes_out = file_len(&out);
@@ -627,7 +705,7 @@ pub fn images_to_pdf(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolRe
     Ok(res)
 }
 
-fn save_pdf(doc: &mut lopdf::Document, dir: &Path, stem: &str) -> Result<PathBuf, String> {
+pub(crate) fn save_pdf(doc: &mut lopdf::Document, dir: &Path, stem: &str) -> Result<PathBuf, String> {
     let wanted = unique_path(dir, stem, "pdf");
     let tmp = temp_for(&wanted);
     if let Err(e) = doc.save(&tmp) {
@@ -641,7 +719,7 @@ fn save_pdf(doc: &mut lopdf::Document, dir: &Path, stem: &str) -> Result<PathBuf
 // PDF: merge / extract / split / rotate
 // ---------------------------------------------------------------------------
 
-fn load_pdf(path: &Path) -> Result<lopdf::Document, String> {
+pub(crate) fn load_pdf(path: &Path) -> Result<lopdf::Document, String> {
     let doc = lopdf::Document::load(path).map_err(|e| format!("Không đọc được PDF: {e}"))?;
     if doc.is_encrypted() {
         return Err("PDF có mật khẩu/bảo vệ — chưa hỗ trợ".into());
@@ -652,7 +730,7 @@ fn load_pdf(path: &Path) -> Result<lopdf::Document, String> {
 /// Copy attributes a page inherits from its parent Pages nodes (MediaBox,
 /// CropBox, Resources, Rotate) onto the page itself, so the page keeps its look
 /// when it is moved under a new parent (merge) or its old parents are pruned.
-fn flatten_inherited(doc: &mut lopdf::Document) {
+pub(crate) fn flatten_inherited(doc: &mut lopdf::Document) {
     const KEYS: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"Resources", b"Rotate"];
     let pages: Vec<lopdf::ObjectId> = doc.get_pages().into_values().collect();
     for pid in pages {
@@ -687,26 +765,18 @@ fn flatten_inherited(doc: &mut lopdf::Document) {
     }
 }
 
-/// Merge PDFs in the given order into one new PDF next to the first one.
-pub fn merge_pdfs(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolResult, String> {
+/// Merge already-loaded documents, in order, into one new document.
+pub(crate) fn merge_docs(docs: Vec<lopdf::Document>) -> lopdf::Document {
     use lopdf::{dictionary, Document, Object};
-    if inputs.len() < 2 {
-        return Err("Chọn ít nhất 2 file PDF để gộp".into());
-    }
-    let mut res = ToolResult::default();
     let mut next_id = 1u32;
     let mut page_ids: Vec<lopdf::ObjectId> = Vec::new();
     let mut objects = std::collections::BTreeMap::new();
-    let total = inputs.len();
-    for (i, path) in inputs.iter().enumerate() {
-        let mut doc = load_pdf(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    for mut doc in docs {
         flatten_inherited(&mut doc);
         doc.renumber_objects_with(next_id);
         next_id = doc.max_id + 1;
         page_ids.extend(doc.get_pages().into_values());
         objects.extend(doc.objects);
-        res.bytes_in += file_len(path);
-        on_progress(i + 1, total);
     }
     let mut out = Document::with_version("1.5");
     let pages_id = (next_id, 0);
@@ -735,8 +805,25 @@ pub fn merge_pdfs(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolResul
     let catalog_id = out.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
     out.trailer.set("Root", catalog_id);
     out.prune_objects();
+    out
+}
+
+/// Merge PDFs in the given order into one new PDF next to the first one.
+pub fn merge_pdfs(inputs: &[PathBuf], on_progress: Progress) -> Result<ToolResult, String> {
+    if inputs.len() < 2 {
+        return Err("Chọn ít nhất 2 file PDF để gộp".into());
+    }
+    let mut res = ToolResult::default();
+    let mut docs = Vec::new();
+    let total = inputs.len();
+    for (i, path) in inputs.iter().enumerate() {
+        docs.push(load_pdf(path).map_err(|e| format!("{}: {e}", path.display()))?);
+        res.bytes_in += file_len(path);
+        on_progress(i + 1, total);
+    }
+    let mut out = merge_docs(docs);
+    res.count = out.get_pages().len();
     let o = save_pdf(&mut out, &parent_of(&inputs[0]), &format!("{} (gop)", stem_of(&inputs[0])))?;
-    res.count = page_ids.len();
     res.bytes_out = file_len(&o);
     res.outputs.push(o.to_string_lossy().to_string());
     Ok(res)

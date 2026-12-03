@@ -174,7 +174,7 @@ fn hidden(mut cmd: Command) -> Command {
 }
 
 /// Run to completion or kill after `timeout`. Returns (success, stderr+stdout tail).
-fn run_with_timeout(cmd: Command, timeout: Duration) -> Result<(bool, String), String> {
+pub(crate) fn run_with_timeout(cmd: Command, timeout: Duration) -> Result<(bool, String), String> {
     let mut cmd = hidden(cmd);
     let mut child = cmd
         .stdin(Stdio::null())
