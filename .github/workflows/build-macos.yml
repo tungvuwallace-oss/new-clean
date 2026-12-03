@@ -1,0 +1,47 @@
+name: Build macOS Installer
+on:
+  workflow_dispatch: {}
+  # Build on every push to Claude's working branches (docs-only changes skipped).
+  push:
+    branches: ['claude/**']
+    paths-ignore: ['**.md']
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          # macos-13 (Dec 2025) and macos-14 (Nov 2026) runner images are retired.
+          # macos-15-intel is GitHub's last x86_64 image (supported until ~Aug 2027);
+          # after that, Intel Macs need a cross-compiled build from an arm runner.
+          - runner: macos-15
+            arch: apple-silicon
+          - runner: macos-15-intel
+            arch: intel
+        # full = có AI (ONNX Runtime + model); lite = chỉ Dọn dẹp & Sắp xếp.
+        flavor: [full, lite]
+    runs-on: ${{ matrix.target.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.flavor }}
+      - run: npm install
+      - name: Build (${{ matrix.flavor }})
+        shell: bash
+        run: |
+          if [ "${{ matrix.flavor }}" = "lite" ]; then
+            npm run tauri:build:lite
+          else
+            npm run tauri build
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BIZZTALK-macOS-${{ matrix.target.arch }}-${{ matrix.flavor }}
+          path: src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
