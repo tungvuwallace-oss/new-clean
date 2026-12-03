@@ -107,9 +107,14 @@
   let dosTarget = $state(2 * 1024 * 1024);
   let dosName = $state("");
   const MB = 1024 * 1024;
-  const TARGETS = [500 * 1024, MB, 2 * MB, 5 * MB];
+  const BASE_TARGETS = [500 * 1024, MB, 2 * MB, 5 * MB];
+  // A size asked for in the command box ("dưới 3MB") joins the choices.
+  let extraTarget = $state(0);
+  const TARGETS = $derived(
+    extraTarget && !BASE_TARGETS.includes(extraTarget) ? [...BASE_TARGETS, extraTarget].sort((a, b) => a - b) : BASE_TARGETS,
+  );
   function sizeLabel(b: number): string {
-    return b >= MB ? `${b / MB} MB` : `${Math.round(b / 1024)} KB`;
+    return b >= MB ? `${Math.round((b / MB) * 10) / 10} MB` : `${Math.round(b / 1024)} KB`;
   }
   function today(): string {
     const d = new Date();
@@ -175,6 +180,12 @@
     if (r) {
       toolRequest.set(null);
       openTool(r.tool as ToolId, r.mode as Mode);
+      if (r.opts?.target) {
+        extraTarget = r.opts.target;
+        if (r.mode === "dossier") dosTarget = r.opts.target;
+        else pdfTarget = r.opts.target;
+      }
+      if (r.opts?.text) wmText = r.opts.text;
     }
   });
 

@@ -1,13 +1,13 @@
 // Command box on the home screen: understands short requests by keywords —
 // no AI needed, so it works in the Lite build too. Anything it does not
 // recognise is handed to the AI chat (Full) or answered with suggestions.
-import type { ToolId, ToolMode, Section } from "./stores/ui";
+import type { ToolId, ToolMode, Section, ToolOpts, CleanView, Place } from "./stores/ui";
 
 export type Intent =
-  | { kind: "tool"; tool: ToolId; mode: ToolMode }
+  | { kind: "tool"; tool: ToolId; mode: ToolMode; opts?: ToolOpts }
   | { kind: "section"; section: Section }
-  | { kind: "clean" }
-  | { kind: "zalo" }
+  | { kind: "clean"; place?: Place; view?: CleanView }
+  | { kind: "zalo"; view?: CleanView }
   | { kind: "unknown" };
 
 /** Lowercase, strip Vietnamese accents, collapse spaces. */
@@ -21,33 +21,85 @@ export function normalize(s: string): string {
     .trim();
 }
 
+/** "dưới 1,5MB", "500 kb", "2 mega" → bytes (0 if none). */
+export function parseSize(t: string): number {
+  const m = /(\d+(?:[.,]\d+)?)\s*(gb|g|mb|mega|m|kb|k)(?![a-z])/.exec(t);
+  if (!m) return 0;
+  const v = parseFloat(m[1].replace(",", "."));
+  const u = m[2];
+  const mul = u.startsWith("g") ? 1024 ** 3 : u.startsWith("k") ? 1024 : 1024 ** 2;
+  return v > 0 ? Math.round(v * mul) : 0;
+}
+
+/** Quoted text from the ORIGINAL input ("…", “…”, «…», '…'), or after "chữ"/":" for watermarks. */
+export function parseQuoted(raw: string): string {
+  const q = /["“”«»]([^"“”«»]{1,80})["“”«»]/.exec(raw) ?? /'([^']{1,80})'/.exec(raw);
+  if (q) return q[1].trim();
+  const c = /(?:chữ|nội dung|text)\s*[:：]?\s*(.{1,80})$/i.exec(raw) ?? /[:：]\s*(.{1,80})$/.exec(raw);
+  return c ? c[1].trim() : "";
+}
+
+function cleanView(t: string): CleanView | undefined {
+  if (has(t, "anh mo", "hinh mo", "bi mo", "mo nhoe", "nhoe", "bi rung", "blur", "blurry")) return "blurry";
+  if (has(t, "anh toi", "hinh toi", "qua toi", "thieu sang", "dark")) return "dark";
+  if (has(t, "chup man hinh", "screenshot", "screen shot")) return "shots";
+  if (has(t, "gan giong", "giong nhau", "tuong tu", "similar", "anh giong")) return "similar";
+  if (has(t, "trung", "giong het", "duplicate", "ban sao")) return "dupes";
+  if (has(t, "thu muc rong", "folder rong", "empty")) return "empty";
+  if (has(t, "rac", "file tam", "junk", "tam thoi")) return "junk";
+  if (has(t, "file lon", "nang nhat", "chiem cho", "to nhat", "large")) return "big";
+  if (has(t, "file cu", "lau khong dung", "khong dung", "old")) return "old";
+  return undefined;
+}
+
+function cleanPlace(t: string): Place | undefined {
+  if (has(t, "tai ve", "download", "downloads")) return "downloads";
+  if (has(t, "man hinh nen", "desktop")) return "desktop";
+  if (has(t, "thu vien anh", "pictures", "thu muc anh")) return "pictures";
+  if (has(t, "documents", "thu muc tai lieu")) return "documents";
+  return undefined;
+}
+
 const has = (t: string, ...words: string[]) => words.some((w) => new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(t));
 
 export function parseIntent(input: string): Intent {
-  const t = normalize(input);
+  // "màn hình nền" is a place, not "ảnh"/"nén".
+  const t = normalize(input).replace(/man hinh nen/g, "desktop");
   if (!t) return { kind: "unknown" };
   const pdf = has(t, "pdf");
-  const img = has(t, "anh", "hinh", "photo", "image", "jpg", "png");
+  const img = has(t.replace(/man hinh/g, " "), "anh", "hinh", "photo", "image", "jpg", "png"); // "màn hình nền" ≠ ảnh
   const doc = has(t, "word", "doc", "docx", "excel", "xls", "xlsx", "powerpoint", "ppt", "pptx", "van ban", "tai lieu");
 
-  if (has(t, "zalo")) return { kind: "zalo" };
+  const view = cleanView(t);
+  if (has(t, "zalo")) return view ? { kind: "zalo", view } : { kind: "zalo" };
   if (has(t, "hoa don", "invoice", "e invoice", "hddt")) return { kind: "tool", tool: "invoice", mode: "invoice" };
   if (has(t, "ket sat", "ma hoa", "giau file", "cat giay to", "bao mat file")) return { kind: "tool", tool: "vault", mode: "vault" };
   if (has(t, "dien thoai", "qr", "wifi", "wi fi", "gui file sang", "chuyen file sang", "nhan file")) return { kind: "tool", tool: "transfer", mode: "transfer" };
-  if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) return { kind: "tool", tool: "watermark", mode: "watermark" };
+  if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) {
+    const text = parseQuoted(input);
+    return text ? { kind: "tool", tool: "watermark", mode: "watermark", opts: { text } } : { kind: "tool", tool: "watermark", mode: "watermark" };
+  }
   if (has(t, "giai nen", "unzip", "extract", "mo file nen")) return { kind: "tool", tool: "archive", mode: "unzip" };
   if (!pdf && !img && has(t, "nen thu muc", "nen file", "zip", "7z")) return { kind: "tool", tool: "archive", mode: "zip" };
-  if (has(t, "ho so", "nop online", "nop truc tuyen", "dich vu cong", "chup giay to", "scan", "quet giay")) return { kind: "tool", tool: "dossier", mode: "dossier" };
+  const size = parseSize(t);
+  if (has(t, "ho so", "nop online", "nop truc tuyen", "dich vu cong", "chup giay to", "scan", "quet giay"))
+    return size ? { kind: "tool", tool: "dossier", mode: "dossier", opts: { target: size } } : { kind: "tool", tool: "dossier", mode: "dossier" };
   if (pdf && !img && has(t, "gop", "merge", "ghep")) return { kind: "tool", tool: "pdf", mode: "merge" };
   if (pdf && has(t, "tach", "split")) return { kind: "tool", tool: "pdf", mode: "split" };
   if (pdf && has(t, "xoay", "rotate")) return { kind: "tool", tool: "pdf", mode: "rotate" };
   if (pdf && has(t, "lay trang", "trich", "cat trang")) return { kind: "tool", tool: "pdf", mode: "extract" };
-  if (pdf && has(t, "nen", "giam", "nho", "compress", "nhe")) return { kind: "tool", tool: "pdfsmall", mode: "pdfsmall" };
+  if (pdf && (size || has(t, "nen", "giam", "nho", "compress", "nhe")))
+    return size ? { kind: "tool", tool: "pdfsmall", mode: "pdfsmall", opts: { target: size } } : { kind: "tool", tool: "pdfsmall", mode: "pdfsmall" };
   if (img && pdf) return { kind: "tool", tool: "img2pdf", mode: "img2pdf" };
   if (doc && (pdf || has(t, "chuyen", "convert", "doi"))) return { kind: "tool", tool: "office", mode: "office" };
+  const place = cleanPlace(t);
+  const cleanWord = has(t, "don", "xoa", "tim", "loc", "clean", "giai phong", "duplicate", "trung", "rac");
+  if (view && (cleanWord || place || view === "blurry" || view === "dark" || view === "shots" || view === "similar" || view === "dupes"))
+    return { kind: "clean", ...(place ? { place } : {}), view };
   if (img && has(t, "giam", "nho", "nen", "thu nho", "resize", "dung luong")) return { kind: "tool", tool: "shrink", mode: "shrink" };
   if (has(t, "nen", "zip", "7z", "rar")) return { kind: "tool", tool: "archive", mode: "zip" };
-  if (has(t, "don", "trung", "rac", "file lon", "giai phong", "clean", "duplicate")) return { kind: "clean" };
+  if (has(t, "don", "trung", "rac", "file lon", "giai phong", "clean", "duplicate") || (place && cleanWord))
+    return place ? { kind: "clean", place } : { kind: "clean" };
   if (has(t, "sap xep", "phan loai", "gom", "sort", "xep")) return { kind: "section", section: "topics" };
   if (has(t, "cai dat", "setting")) return { kind: "section", section: "settings" };
   if (has(t, "cong cu", "tool")) return { kind: "section", section: "tools" };

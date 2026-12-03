@@ -2,7 +2,7 @@
   // BIZZTALK start screen (design "BIZZTALK · Trang chủ (gọn)"): greeting on a
   // night-mountain scene, one command box, six tool tiles, disk bar + "Dọn nhanh".
   import { onMount } from "svelte";
-  import { getProfile, diskUsage, downloadsFolder, zaloFolders } from "../bridge";
+  import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder } from "../bridge";
   import { t, tr } from "../i18n";
   import { section, route, openTool, openCleaner } from "../stores/ui";
   import { appMode } from "../stores/settings";
@@ -42,12 +42,12 @@
     if (!q) return;
     const it = parseIntent(q);
     hint = "";
-    if (it.kind === "tool") openTool(it.tool, it.mode);
+    if (it.kind === "tool") openTool(it.tool, it.mode, it.opts);
     else if (it.kind === "section") section.set(it.section);
-    else if (it.kind === "clean") await quickClean();
+    else if (it.kind === "clean") openCleaner(await knownFolder(it.place ?? "downloads"), it.view);
     else if (it.kind === "zalo") {
       const z = await zaloFolders();
-      if (z.length) openCleaner(z[0].path);
+      if (z.length) openCleaner(z[0].path, it.view);
       else {
         hint = $t("bz.noZalo");
         return;

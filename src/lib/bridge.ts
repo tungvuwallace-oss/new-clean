@@ -959,6 +959,16 @@ export async function downloadsFolder(): Promise<string | null> {
   }
 }
 
+/** A well-known user folder by name (null if unknown). */
+export async function knownFolder(place: "downloads" | "desktop" | "documents" | "pictures"): Promise<string | null> {
+  try {
+    const p = await import("@tauri-apps/api/path");
+    return await (place === "downloads" ? p.downloadDir() : place === "desktop" ? p.desktopDir() : place === "documents" ? p.documentDir() : p.pictureDir());
+  } catch {
+    return import.meta.env.DEV ? `/Users/mac/${{ downloads: "Downloads", desktop: "Desktop", documents: "Documents", pictures: "Pictures" }[place]}` : null;
+  }
+}
+
 export interface WatermarkOptions {
   text: string;
   opacity?: number;

@@ -12,18 +12,29 @@ export type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfs
 export type ToolMode =
   | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
 
+/** Values the command box can pre-fill in a tool ("nén pdf dưới 1MB", "đóng dấu 'chỉ nộp hồ sơ'"). */
+export interface ToolOpts {
+  target?: number;
+  text?: string;
+}
+
 /** Ask ToolsView to open a specific tool (from the home screen or the command box). */
-export const toolRequest = writable<{ tool: ToolId; mode: ToolMode } | null>(null);
+export const toolRequest = writable<{ tool: ToolId; mode: ToolMode; opts?: ToolOpts } | null>(null);
 
-/** Ask CleanerView to scan this folder right away ("Dọn nhanh"). */
-export const cleanRequest = writable<string | null>(null);
+/** Cleaner result lists the command box can jump straight to. */
+export type CleanView = "big" | "dupes" | "old" | "junk" | "empty" | "similar" | "blurry" | "dark" | "shots";
+/** Well-known folders the command box can name. */
+export type Place = "downloads" | "desktop" | "documents" | "pictures";
 
-export function openTool(tool: ToolId, mode: ToolMode): void {
-  toolRequest.set({ tool, mode });
+/** Ask CleanerView to scan this folder right away ("Dọn nhanh"), optionally opening one list. */
+export const cleanRequest = writable<{ folder: string; view?: CleanView } | null>(null);
+
+export function openTool(tool: ToolId, mode: ToolMode, opts?: ToolOpts): void {
+  toolRequest.set(opts ? { tool, mode, opts } : { tool, mode });
   section.set("tools");
 }
 
-export function openCleaner(folder: string | null): void {
-  cleanRequest.set(folder);
+export function openCleaner(folder: string | null, view?: CleanView): void {
+  cleanRequest.set(folder ? { folder, view } : null);
   section.set("cleaner");
 }

@@ -1,6 +1,20 @@
 import { parseIntent } from "./intent.ts";
 const cases = [
-  ["Dọn file trùng trong Tải về", "clean"],
+  ["Dọn file trùng trong Tải về", "clean", { place: "downloads", view: "dupes" }],
+  ["nén pdf dưới 1,5MB", "pdfsmall", { opts: { target: 1572864 } }],
+  ["giảm pdf còn 500kb để nộp", "pdfsmall", { opts: { target: 512000 } }],
+  ["đóng dấu “Chỉ dùng để nộp hồ sơ vay vốn”", "watermark", { opts: { text: "Chỉ dùng để nộp hồ sơ vay vốn" } }],
+  ["đóng dấu chữ: Bản sao nộp ngân hàng", "watermark", { opts: { text: "Bản sao nộp ngân hàng" } }],
+  ["tìm ảnh mờ trên màn hình nền", "clean", { place: "desktop", view: "blurry" }],
+  ["xoá ảnh chụp màn hình", "clean", { view: "shots" }],
+  ["ảnh quá tối", "clean", { view: "dark" }],
+  ["ảnh gần giống nhau trong thư viện ảnh", "clean", { place: "pictures", view: "similar" }],
+  ["file nào chiếm chỗ nhất trong Tải về", "clean", { place: "downloads", view: "big" }],
+  ["xoá thư mục rỗng", "clean", { view: "empty" }],
+  ["dọn ảnh trùng trong zalo", "zalo", { view: "dupes" }],
+  ["mở file nén", "unzip"],
+  ["làm hồ sơ online dưới 1MB", "dossier", { opts: { target: 1048576 } }],
+  ["dọn màn hình nền", "clean", { place: "desktop" }],
   ["Chuyển file Word sang PDF", "office"],
   ["gộp 2 file pdf", "merge"],
   ["Tách PDF thành từng trang", "split"],
@@ -27,10 +41,11 @@ const cases = [
   ["nén PDF dưới 2 MB", "pdfsmall"],
 ];
 let fail = 0;
-for (const [q, want] of cases) {
+const sub = (a, b) => Object.entries(b).every(([k, v]) => (v && typeof v === "object" ? a && sub(a[k], v) : a?.[k] === v));
+for (const [q, want, extra] of cases) {
   const r = parseIntent(q);
   const got = r.kind === "tool" ? r.mode : r.kind === "section" ? r.section : r.kind;
-  if (got !== want) { fail++; console.log("FAIL", JSON.stringify(q), "→", got, "want", want); }
+  if (got !== want || (extra && !sub(r, extra))) { fail++; console.log("FAIL", JSON.stringify(q), "→", JSON.stringify(r), "want", want, JSON.stringify(extra ?? {})); }
 }
 console.log(`${cases.length - fail}/${cases.length} pass`);
 process.exit(fail ? 1 : 0);

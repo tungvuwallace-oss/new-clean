@@ -14,7 +14,7 @@
     type SimilarImage,
   } from "../bridge";
   import { history, initActivity, recordActivity, clearHistory, type Activity } from "../stores/activity";
-  import { cleanRequest } from "../stores/ui";
+  import { cleanRequest, type CleanView } from "../stores/ui";
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -114,11 +114,13 @@
     const req = $cleanRequest;
     if (req) {
       cleanRequest.set(null);
-      void chooseFolder(req);
+      void chooseFolder(req.folder, req.view);
     }
   });
 
-  async function chooseFolder(given?: string) {
+  let cmdNote = $state("");
+  async function chooseFolder(given?: string, want?: CleanView) {
+    cmdNote = "";
     const path = given ?? (await pickFolder());
     if (!path) return;
     folder = path;
@@ -147,7 +149,29 @@
     } finally {
       scanning = false;
     }
-    void analyzeDupes();
+    const dupes = analyzeDupes();
+    if (want) await openView(want, dupes);
+  }
+
+  // Command box: "tìm ảnh mờ trong Tải về" → scan, then open that list directly.
+  // Nothing found → stay on the suggestions with a plain note instead of an empty list.
+  async function openView(v: CleanView, dupes: Promise<void>) {
+    let found = true;
+    if (v === "dupes") { await dupes; found = dupeGroups.length > 0; if (found) goDupes(); }
+    else if (v === "big") goBig();
+    else if (v === "old") goOld();
+    else if (v === "junk") { found = junkFiles.length > 0; if (found) goJunk(); }
+    else if (v === "empty") { found = emptyDirs.length > 0; if (found) goEmpty(); }
+    else if (v === "shots") { found = shots.length > 0; if (found) goList("shots"); }
+    else {
+      await runSimilar();
+      if (simState !== "done") return;
+      if (v === "similar") { found = similarGroups.length > 0; if (found) goSimilar(); }
+      else { found = (v === "blurry" ? blurryImgs : darkImgs).length > 0; if (found) goList(v); }
+    }
+    if (!found) {
+      cmdNote = tr("cl.noneFound", { what: $t("cl.what_" + v), folder: folderName });
+    }
   }
 
   // Duplicates are found in Rust: same size → partial fingerprint → full
@@ -383,6 +407,7 @@
       </p>
       {#if truncated}<p class="notice">{$t("cl.truncated", { n: files.length })}</p>{/if}
       {#if skippedProtected > 0}<p class="notice soft">{$t("cl.protected", { n: skippedProtected })}</p>{/if}
+      {#if cmdNote}<p class="notice" role="status">{cmdNote}</p>{/if}
 
       <div class="cards">
         <div class="scard">
