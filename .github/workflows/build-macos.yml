@@ -21,6 +21,9 @@ jobs:
         # full = có AI (ONNX Runtime + model); lite = chỉ Dọn dẹp & Sắp xếp.
         flavor: [full, lite]
     runs-on: ${{ matrix.target.runner }}
+    env:
+      # whisper.cpp (Full) uses std::filesystem → needs macOS 10.15+ (also set in tauri.conf.json).
+      MACOSX_DEPLOYMENT_TARGET: "10.15"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
