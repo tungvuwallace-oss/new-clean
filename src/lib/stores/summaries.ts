@@ -4,6 +4,10 @@ import {
   ollamaSummarize,
   docsNeedingSummary,
   saveDocSummary,
+  ollamaProfile,
+  saveDocProfile,
+  docProfiles,
+  type DocProfile,
 } from "../bridge";
 import { aiModel, aiActive } from "./settings";
 
@@ -89,12 +93,20 @@ export async function buildSummaryIndex(): Promise<void> {
       try {
         const ex = await extractText(d.path);
         if (!ex.ok || ex.blocks.length === 0) continue;
-        const sample = sampleBlocks(ex.blocks);
-        const summary = (await ollamaSummarize(sample, get(aiModel))).trim();
-        if (summary) {
-          await saveDocSummary(d.doc_id, summary);
-          cache.set(d.path, summary); // reuse for on-demand overview too
+        // Step 2: a full "hồ sơ tài liệu" (type + summary + key facts);
+        // a plain summary is the fallback when the model can't produce JSON.
+        const sample = sampleBlocks(ex.blocks, 8000);
+        let summary = "";
+        try {
+          const prof = await ollamaProfile(sample, d.name, get(aiModel));
+          await saveDocProfile(d.doc_id, prof);
+          profileCache.set(d.path, prof);
+          summary = prof.summary;
+        } catch {
+          summary = (await ollamaSummarize(sample.slice(0, 4000), get(aiModel))).trim();
+          if (summary) await saveDocSummary(d.doc_id, summary);
         }
+        if (summary) cache.set(d.path, summary); // reuse for on-demand overview too
       } catch {
         /* skip this doc, keep going */
       }
@@ -104,4 +116,33 @@ export async function buildSummaryIndex(): Promise<void> {
   } finally {
     building = false;
   }
+}
+
+// ---- Document profiles (Local AI step 2) ------------------------------------
+
+const profileCache = new Map<string, DocProfile>();
+
+/** Stored profiles for these files, cached; files without one are skipped. */
+export async function profilesFor(paths: string[]): Promise<Map<string, DocProfile>> {
+  const out = new Map<string, DocProfile>();
+  const missing: string[] = [];
+  for (const p of paths) {
+    const c = profileCache.get(p);
+    if (c) out.set(p, c);
+    else missing.push(p);
+  }
+  for (const r of await docProfiles(missing)) {
+    profileCache.set(r.path, r.profile);
+    out.set(r.path, r.profile);
+  }
+  return out;
+}
+
+/** Make (and store, when the file is indexed) a profile right now — used by
+ *  the preview's "Lập hồ sơ" button. */
+export async function makeProfile(path: string, name: string, text: string, docId?: number): Promise<DocProfile> {
+  const prof = await ollamaProfile(text, name, get(aiModel));
+  profileCache.set(path, prof);
+  if (docId != null) await saveDocProfile(docId, prof).catch(() => {});
+  return prof;
 }

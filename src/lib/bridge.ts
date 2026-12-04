@@ -570,6 +570,37 @@ export async function saveDocSummary(docId: number, summary: string): Promise<vo
   await invoke("save_doc_summary", { docId, summary });
 }
 
+/** Local AI step 2: "hồ sơ tài liệu" — what a file is + its key facts. */
+export interface DocProfile {
+  doc_type: string;
+  title: string;
+  summary: string;
+  date: string | null;
+  parties: string[];
+  amounts: string[];
+  ids: string[];
+  deadlines: string[];
+  keywords: string[];
+}
+
+export async function ollamaProfile(text: string, name: string, model: string): Promise<DocProfile> {
+  return await invoke<DocProfile>("ollama_profile", { text, name, model });
+}
+
+export async function saveDocProfile(docId: number, profile: DocProfile): Promise<void> {
+  await invoke("save_doc_profile", { docId, profile });
+}
+
+/** Stored profiles for these files (missing ones are simply left out). */
+export async function docProfiles(paths: string[]): Promise<{ path: string; profile: DocProfile }[]> {
+  if (!paths.length) return [];
+  try {
+    return await invoke<{ path: string; profile: DocProfile }[]>("doc_profiles", { paths });
+  } catch {
+    return [];
+  }
+}
+
 export interface SummaryHit {
   path: string;
   name: string;

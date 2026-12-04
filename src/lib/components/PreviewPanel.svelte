@@ -9,6 +9,9 @@
     totalFiles,
   } from "../stores/session";
   import { getExtraction } from "../stores/extraction";
+  import { profilesFor, makeProfile } from "../stores/summaries";
+  import { docTypeLabel } from "../stores/docread";
+  import type { DocProfile } from "../bridge";
   import { searchTarget } from "../stores/chat";
   import { previewFile } from "../stores/session";
   import { aiEnabled, ollama, aiModel } from "../stores/settings";
@@ -87,6 +90,7 @@
   let summary = $state<string | null>(null);
   let summaryLoading = $state(false);
   let summaryError = $state<string | null>(null);
+  let profile = $state<DocProfile | null>(null);
 
   const MAX_BLOCKS_SHOWN = 300;
 
@@ -96,9 +100,14 @@
     exError = null;
     summary = null;
     summaryError = null;
+    profile = null;
     if (f && (f.kind === "document" || f.kind === "image")) {
       exLoading = true;
       const target = f.path;
+      // A profile made in the background (step 2) shows up straight away.
+      profilesFor([target]).then((m) => {
+        if (get(selectedPath) === target) profile = m.get(target) ?? null;
+      });
       getExtraction(target)
         .then((ex) => {
           if (get(selectedPath) === target) extraction = ex;
@@ -139,8 +148,16 @@
     if (!sample) return;
     summaryLoading = true;
     summaryError = null;
+    const target = file?.path ?? "";
     try {
-      summary = await ollamaSummarize(sample, get(aiModel));
+      try {
+        const p = await makeProfile(target, file?.name ?? "", sample);
+        if (get(selectedPath) === target) profile = p;
+      } catch {
+        // Model couldn't fill the profile form → plain summary.
+        const s2 = await ollamaSummarize(sample, get(aiModel));
+        if (get(selectedPath) === target) summary = s2;
+      }
     } catch (e) {
       summaryError = e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e);
     } finally {
@@ -265,6 +282,18 @@
                 <div class="think"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{$t("pv.summarizing")}</span></div>
               {:else if summaryError}
                 <div class="ex-error">{$t("pv.summaryErr")} {summaryError}</div>
+              {:else if profile}
+                <div class="profile">
+                  <div class="pf-head"><span class="pf-type">{docTypeLabel(profile.doc_type)}</span>{#if profile.date}<span class="pf-date">{profile.date}</span>{/if}</div>
+                  {#if profile.title}<p class="pf-title">{profile.title}</p>{/if}
+                  <p class="summary-text">{profile.summary}</p>
+                  {#each [["pv.pfParties", profile.parties], ["pv.pfAmounts", profile.amounts], ["pv.pfIds", profile.ids], ["pv.pfDeadlines", profile.deadlines]] as [k, xs] (k)}
+                    {#if (xs as string[]).length}
+                      <div class="pf-row"><span class="pf-k">{$t(k as string)}</span><span class="pf-v">{(xs as string[]).join(" · ")}</span></div>
+                    {/if}
+                  {/each}
+                </div>
+                <button class="mini" onclick={generateSummary}>{$t("pv.summarizeAgain")}</button>
               {:else if summary}
                 <p class="summary-text">{summary}</p>
                 <button class="mini" onclick={generateSummary}>{$t("pv.summarizeAgain")}</button>
@@ -431,6 +460,14 @@
   .think .dots i:nth-child(2) { animation-delay: -0.12s; }
   @keyframes bounce { 0%,80%,100% { transform: scale(0.5); opacity: 0.4; } 40% { transform: scale(1); opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .think .dots i { animation: none; opacity: 0.7; } }
+  .profile { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .pf-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pf-type { font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; background: rgba(88, 101, 242, 0.18); color: var(--accent-ink); }
+  .pf-date { font-size: 12.5px; color: var(--ink-faint); }
+  .pf-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--ink); }
+  .pf-row { display: flex; gap: 8px; font-size: 13px; line-height: 1.5; }
+  .pf-k { flex-shrink: 0; min-width: 76px; color: var(--ink-faint); }
+  .pf-v { color: var(--ink); }
   .summary-text { margin: 0; font-size: 13.5px; line-height: 1.65; color: var(--ink); white-space: pre-wrap; }
   .mini { height: 30px; padding: 0 13px; font-size: 12.5px; font-weight: 600; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink-soft); }
   .mini:hover { color: var(--ink); border-color: var(--accent); }

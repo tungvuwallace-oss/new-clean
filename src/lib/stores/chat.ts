@@ -2,8 +2,8 @@ import { writable, get } from "svelte/store";
 import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit } from "../bridge";
 import { aiActive, aiModel } from "./settings";
 import { sessionDocuments, sessionSources } from "./session";
-import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, type DocText } from "./docread";
-import { summarizeDocuments } from "./summaries";
+import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, profileContext, type DocText } from "./docread";
+import { summarizeDocuments, profilesFor } from "./summaries";
 
 export interface ChatMessage {
   id: number;
@@ -256,6 +256,11 @@ async function sendMessageInner(query: string): Promise<void> {
           let done = 0;
           const steps = readable.reduce((n, d) => n + (d.text.length > share ? Math.min(8, Math.ceil(d.text.length / 6000)) : 0), 0);
           contexts = [];
+          const profs = await profilesFor(readable.map((d) => d.path)).catch(() => new Map());
+          for (const d of readable) {
+            const pf = profs.get(d.path);
+            if (pf) contexts.push({ text: profileContext(d.name, pf), source: `${d.name} · hồ sơ` });
+          }
           for (const d of readable) {
             const body = await condense(d, share, () => patch({ text: `__overview_progress__:${++done}:${Math.max(steps, done)}` }));
             contexts.push({ text: body, source: d.name });
@@ -416,6 +421,15 @@ async function sendMessageInner(query: string): Promise<void> {
         if (seenCtx.has(key)) continue;
         seenCtx.add(key);
         contexts.push({ text: body, source: `${h.doc_name} · ${h.locator}` });
+      }
+      // Step 2: each source file's profile goes first, as a map of the file
+      // (what it is, parties, amounts) so snippets are read in context.
+      const docPaths = [...new Set(hits.slice(0, topN).map((h) => h.doc_path))];
+      const profs = await profilesFor(docPaths).catch(() => new Map());
+      for (const pth of docPaths.reverse()) {
+        const pf = profs.get(pth);
+        const nm = hits.find((h) => h.doc_path === pth)?.doc_name ?? pth;
+        if (pf) contexts.unshift({ text: profileContext(nm, pf), source: `${nm} · hồ sơ` });
       }
       // For "list" questions, nudge the model to enumerate completely.
       const framedQuery =

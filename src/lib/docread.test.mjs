@@ -1,4 +1,4 @@
-import { isSummaryRequest, isFollowUp, splitParts, blocksToText, historyText, noTextReason, FULL_BUDGET } from "./stores/docread.ts";
+import { isSummaryRequest, isFollowUp, splitParts, blocksToText, historyText, noTextReason, FULL_BUDGET, profileContext, docTypeLabel } from "./stores/docread.ts";
 let fail = 0, n = 0;
 const ok = (c, m) => { n++; if (!c) { fail++; console.log("FAIL", m); } };
 for (const q of ["tóm tắt nội dung", "tấm hình nói về việc gì", "Tài liệu này nói về gì?", "nội dung chính của hợp đồng", "file này là gì", "summarize this", "ảnh này là giấy tờ gì?"])
@@ -20,5 +20,8 @@ ok(h === "Người dùng: hỏi 1\nTrợ lý: đáp 1", "history: " + JSON.strin
 ok(noTextReason({ name: "IMG.png", kind: "image", text: "", error: null, path: "" }, false).includes("OCR"), "image without OCR explained");
 ok(noTextReason({ name: "IMG.png", kind: "image", text: "", error: null, path: "" }, true).includes("không đọc được chữ"), "image with OCR but no text");
 ok(FULL_BUDGET > 8000, "budget");
+const card = profileContext("hd.pdf", { doc_type: "hop_dong", title: "Hợp đồng thuê nhà", summary: "Thuê nhà 1 năm.", date: "05/03/2025", parties: ["Nguyễn Văn An"], amounts: [], ids: ["12/2025"], deadlines: [], keywords: [] });
+ok(card.startsWith("Hồ sơ “hd.pdf”: Hợp đồng — Hợp đồng thuê nhà (ngày 05/03/2025).") && card.includes("Các bên: Nguyễn Văn An") && card.includes("Số hiệu: 12/2025") && !card.includes("Số tiền"), "profile card: " + card);
+ok(docTypeLabel("lạ") === "Tài liệu khác", "unknown type label");
 console.log(`${n - fail}/${n} pass`);
 process.exit(fail ? 1 : 0);

@@ -123,6 +123,8 @@ pub fn open_index(path: &str) -> rusqlite::Result<Connection> {
     let _ = conn.execute("ALTER TABLE chunks ADD COLUMN embedded INTEGER NOT NULL DEFAULT 0", []);
     let _ = conn.execute("ALTER TABLE chunks ADD COLUMN parent_text TEXT", []);
     let _ = conn.execute("ALTER TABLE documents ADD COLUMN pipeline_version INTEGER DEFAULT 0", []);
+    // Local AI step 2: the document profile (JSON) lives next to its summary.
+    let _ = conn.execute("ALTER TABLE doc_summaries ADD COLUMN profile TEXT", []);
     // Global-model columns (Step 1): status lifecycle + provenance for the
     // background indexer. Additive; existing rows default to 'indexed'.
     let _ = conn.execute("ALTER TABLE documents ADD COLUMN status TEXT DEFAULT 'indexed'", []);
@@ -479,6 +481,27 @@ pub fn save_summary(
         params![doc_id, emb.as_bytes()],
     )?;
     Ok(())
+}
+
+/// Attach a document profile (JSON) to the stored summary row.
+pub fn save_profile(conn: &Connection, doc_id: i64, profile_json: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE doc_summaries SET profile = ?2 WHERE doc_id = ?1", params![doc_id, profile_json])?;
+    Ok(())
+}
+
+/// Profiles (JSON) of the given files that have one, as (path, json).
+pub fn profiles_for_paths(conn: &Connection, paths: &[String]) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT d.path, s.profile FROM documents d JOIN doc_summaries s ON s.doc_id = d.id
+         WHERE d.path = ?1 AND s.profile IS NOT NULL",
+    )?;
+    let mut out = Vec::new();
+    for p in paths {
+        if let Ok(row) = stmt.query_row([p], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+            out.push(row);
+        }
+    }
+    Ok(out)
 }
 
 pub struct SummaryHit {

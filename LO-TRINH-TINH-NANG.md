@@ -36,7 +36,7 @@ code lo cấu trúc, AI lo ngôn ngữ. Ba nhóm người dùng: sinh viên, vă
 | Bước | Nội dung | Trạng thái |
 |---|---|---|
 | 1 | Nền tảng hỏi đáp: đọc NGUYÊN VĂN tài liệu nhỏ (≤ ~12k ký tự), tóm tắt kiểu chia phần–gộp cho tài liệu dài, nhận diện "tóm tắt / nói về gì" (kể cả 1 tài liệu), đọc cả ẢNH trong phiên, báo rõ ảnh/scan chưa đọc được (thiếu OCR), nhớ hội thoại, câu hỏi nối tiếp, nhiệt độ thấp + seed cố định, cửa sổ ngữ cảnh tự giãn tới 8k, prompt cho phép tổng hợp nhưng cấm bịa | xong |
-| 2 | "Hồ sơ tài liệu" tạo khi thêm file (tóm tắt, loại giấy tờ, thông tin chính) + OCR tiếng Việt đi kèm bộ cài | chờ |
+| 2 | "Hồ sơ tài liệu" tạo khi thêm file (loại giấy tờ, tóm tắt, ngày, các bên, số tiền, số hiệu, thời hạn — chỉ giữ thông tin có thật trong văn bản), hiện ở Xem trước và đưa vào mọi câu trả lời; OCR dùng sẵn của hệ điều hành (macOS Vision, Windows OCR) cho ảnh và PDF scan, Tesseract là dự phòng | xong (OCR macOS/Windows chưa thử trên máy thật) |
 | 3 | Không gian làm việc (môn học / dự án / luận án) + nút việc văn phòng: tóm tắt, trích bảng, so sánh 2 bản hợp đồng, biên bản họp từ ghi âm, soạn thư theo mẫu | chờ |
 | 4 | Gói sinh viên: ghi âm bài giảng → chữ → dàn ý; flashcard, câu hỏi ôn, đề cương | chờ |
 | 5 | Gói nghiên cứu: thư viện bài báo (DOI, tác giả, năm), tóm tắt có cấu trúc, bảng tổng quan tài liệu xuất Excel, hỏi trên cả thư viện có trang, trích dẫn APA/IEEE | chờ |

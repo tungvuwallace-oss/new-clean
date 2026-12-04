@@ -269,6 +269,107 @@ TÓM TẮT:"
     Ok(body["response"].as_str().unwrap_or("").trim().to_string())
 }
 
+/// Document types the profile may name (anything else becomes "khac").
+pub const DOC_TYPES: &[&str] = &[
+    "hop_dong", "hoa_don", "giay_to_tuy_than", "van_ban_hanh_chinh", "bao_cao", "bai_bao_khoa_hoc",
+    "luan_van", "giao_trinh", "bai_giang", "de_thi", "cv", "thu_tu", "bien_ban", "bang_tinh", "khac",
+];
+
+/// "Hồ sơ tài liệu": what a document is + its key facts, made once when the
+/// file is added and reused by the preview, search and every answer.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DocProfile {
+    pub doc_type: String,
+    pub title: String,
+    pub summary: String,
+    pub date: Option<String>,
+    pub parties: Vec<String>,
+    pub amounts: Vec<String>,
+    pub ids: Vec<String>,
+    pub deadlines: Vec<String>,
+    pub keywords: Vec<String>,
+}
+
+fn str_list(v: &serde_json::Value, max: usize, clip: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for x in v.as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let s = match x {
+            serde_json::Value::String(s) => s.trim().to_string(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => continue,
+        };
+        let s: String = s.chars().take(clip).collect();
+        if !s.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(&s)) {
+            out.push(s);
+        }
+        if out.len() >= max {
+            break;
+        }
+    }
+    out
+}
+
+fn opt_str(v: &serde_json::Value, clip: usize) -> Option<String> {
+    v.as_str().map(|s| s.trim()).filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("null")).map(|s| s.chars().take(clip).collect())
+}
+
+/// Validate the model's JSON into a profile: known type, bounded lists, and
+/// only facts that actually appear in the source text (no invented numbers).
+pub fn profile_from_json(v: &serde_json::Value, source: &str) -> Option<DocProfile> {
+    let summary = opt_str(&v["summary"], 900)?;
+    let doc_type = v["doc_type"].as_str().map(|s| s.trim().to_lowercase()).filter(|s| DOC_TYPES.contains(&s.as_str())).unwrap_or_else(|| "khac".into());
+    let folded = crate::vault::plain(source).replace(' ', "");
+    let digits: String = source.chars().filter(|c| c.is_ascii_digit()).collect();
+    // A fact is kept only if its words (or, for numbers, its digits) are in the text.
+    let grounded = |s: &String| {
+        let d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        if d.len() >= 3 {
+            return digits.contains(&d);
+        }
+        folded.contains(&crate::vault::plain(s).replace(' ', ""))
+    };
+    let keep = |key: &str, max: usize| -> Vec<String> { str_list(&v[key], max, 160).into_iter().filter(|s| grounded(s)).collect() };
+    Some(DocProfile {
+        doc_type,
+        title: opt_str(&v["title"], 160).unwrap_or_default(),
+        summary,
+        date: opt_str(&v["date"], 40).filter(|s| grounded(s)),
+        parties: keep("parties", 6),
+        amounts: keep("amounts", 6),
+        ids: keep("ids", 6),
+        deadlines: keep("deadlines", 6),
+        keywords: str_list(&v["keywords"], 8, 40),
+    })
+}
+
+pub fn profile_doc(text: &str, name: &str, model: &str) -> Result<DocProfile, String> {
+    profile_doc_at(BASE, text, name, model)
+}
+
+fn profile_doc_at(base: &str, text: &str, name: &str, model: &str) -> Result<DocProfile, String> {
+    let clipped: String = text.chars().take(8000).collect();
+    let prompt = format!(
+        "Đọc tài liệu \"{name}\" dưới đây và lập HỒ SƠ TÀI LIỆU. Trả về DUY NHẤT một đối tượng JSON:
+{{\"doc_type\": <một trong: {types}>, \"title\": <tên/tiêu đề tài liệu>, \"summary\": <tóm tắt tiếng Việt 3-5 câu: tài liệu là gì, của ai, nội dung chính>, \"date\": <ngày của tài liệu hoặc null>, \"parties\": [<người, cơ quan, công ty liên quan>], \"amounts\": [<số tiền kèm đơn vị>], \"ids\": [<số hợp đồng, số hoá đơn, mã số thuế, số CCCD…>], \"deadlines\": [<hạn, thời hạn, ngày phải làm gì>], \"keywords\": [<3-8 từ khoá>]}}
+Quy tắc: CHỈ ghi thông tin có trong tài liệu, chép đúng như trong văn bản; không có thì để null hoặc []. Tóm tắt luôn bằng tiếng Việt.
+
+TÀI LIỆU:
+{clipped}",
+        types = DOC_TYPES.join(", ")
+    );
+    let resp = ureq::post(&format!("{base}/api/generate"))
+        .timeout(Duration::from_secs(180))
+        .send_json(serde_json::json!({
+            "model": model, "prompt": prompt, "stream": false, "format": "json",
+            "options": { "temperature": 0.1, "seed": 7, "num_ctx": ctx_window(&prompt) }
+        }))
+        .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
+    let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    let raw = body["response"].as_str().unwrap_or("").trim();
+    let v: serde_json::Value = serde_json::from_str(raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    profile_from_json(&v, text).ok_or_else(|| "AI không lập được hồ sơ tài liệu".to_string())
+}
+
 /// Name a topic cluster in 2-4 words, grounded in the file names + summaries.
 /// Returns a short Vietnamese label like "Hồ sơ visa Nhật" or "Tờ khai thuế".
 pub fn label_topic(context: &str, model: &str) -> Result<String, String> {
@@ -529,5 +630,29 @@ mod tests {
         assert_eq!(seen[0]["format"], "json");
         assert_eq!(seen[0]["model"], "qwen2.5:3b");
         assert!(seen[0]["prompt"].as_str().unwrap().contains("làm cho file pdf nhẹ đi tầm 2 mb"));
+    }
+
+    #[test]
+    fn profile_keeps_only_grounded_facts() {
+        let src = "HỢP ĐỒNG THUÊ NHÀ số 12/2025/HĐTN\nBên A: Nguyễn Văn An\nBên B: Công ty TNHH Minh Phát\nGiá thuê: 8.000.000 đồng/tháng. Ngày 05/03/2025. Thanh toán trước ngày 10 hằng tháng.";
+        let (base, h) = fake_ollama(vec![
+            r#"{"doc_type":"hop_dong","title":"Hợp đồng thuê nhà","summary":"Hợp đồng thuê nhà giữa ông An và Minh Phát.","date":"05/03/2025","parties":["Nguyễn Văn An","Công ty TNHH Minh Phát","Trần Thị Bịa"],"amounts":["8.000.000 đồng/tháng","99.999.999 đồng"],"ids":["12/2025/HĐTN"],"deadlines":["trước ngày 10 hằng tháng"],"keywords":["thuê nhà","hợp đồng","thuê nhà"]}"#,
+            r#"{"doc_type":"spaceship","summary":"Một tài liệu."}"#,
+            r#"{"doc_type":"hop_dong","summary":""}"#,
+        ]);
+        let p = profile_doc_at(&base, src, "hd.pdf", "qwen3:4b").unwrap();
+        assert_eq!(p.doc_type, "hop_dong");
+        assert_eq!(p.parties, vec!["Nguyễn Văn An", "Công ty TNHH Minh Phát"], "invented party dropped");
+        assert_eq!(p.amounts, vec!["8.000.000 đồng/tháng"], "invented amount dropped");
+        assert_eq!(p.ids, vec!["12/2025/HĐTN"]);
+        assert_eq!(p.date.as_deref(), Some("05/03/2025"));
+        assert_eq!(p.keywords, vec!["thuê nhà", "hợp đồng"]);
+        let q = profile_doc_at(&base, "x", "a.txt", "m").unwrap();
+        assert_eq!(q.doc_type, "khac");
+        assert!(profile_doc_at(&base, "x", "a.txt", "m").is_err(), "empty summary rejected");
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["format"], "json");
+        assert_eq!(seen[0]["options"]["seed"], 7);
+        assert!(seen[0]["prompt"].as_str().unwrap().contains("Bên B: Công ty TNHH Minh Phát"));
     }
 }

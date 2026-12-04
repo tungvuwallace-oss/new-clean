@@ -2357,6 +2357,48 @@ fn save_doc_summary(doc_id: i64, summary: String, state: State<AppState>) -> Res
         .map_err(|e| e.to_string())
 }
 
+/// Local AI step 2: build a document profile (type, summary, key facts).
+#[tauri::command(async)]
+fn ollama_profile(text: String, name: String, model: String) -> Result<llm::DocProfile, String> {
+    llm::profile_doc(&text, &name, &model)
+}
+
+/// Store a profile: its summary goes into the Summary Index (embedded, so
+/// "find my lease" works), the whole profile is kept alongside as JSON.
+#[tauri::command(async)]
+fn save_doc_profile(doc_id: i64, profile: llm::DocProfile, state: State<AppState>) -> Result<(), String> {
+    let mut text = profile.summary.clone();
+    if !profile.title.is_empty() {
+        text = format!("{}. {}", profile.title, text);
+    }
+    if !profile.keywords.is_empty() {
+        text.push_str(&format!(" ({})", profile.keywords.join(", ")));
+    }
+    save_doc_summary(doc_id, text, state.clone())?;
+    let json = serde_json::to_string(&profile).map_err(|e| e.to_string())?;
+    let db_guard = state.db.lock().unwrap();
+    let db = db_guard.as_ref().ok_or("Chưa chọn phiên")?;
+    store::save_profile(db, doc_id, &json).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct ProfileDto {
+    path: String,
+    profile: llm::DocProfile,
+}
+
+/// Stored profiles for these files (those not profiled yet are left out).
+#[tauri::command(async)]
+fn doc_profiles(paths: Vec<String>, state: State<AppState>) -> Vec<ProfileDto> {
+    let guard = state.db.lock().unwrap();
+    let Some(db) = guard.as_ref() else { return Vec::new() };
+    store::profiles_for_paths(db, &paths)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(path, j)| serde_json::from_str(&j).ok().map(|profile| ProfileDto { path, profile }))
+        .collect()
+}
+
 #[derive(Serialize)]
 struct SummaryHitDto {
     path: String,
@@ -3590,6 +3632,9 @@ pub fn run() {
             ollama_rewrite,
             ollama_summarize,
             ollama_summarize_request,
+            ollama_profile,
+            save_doc_profile,
+            doc_profiles,
             ollama_suggest,
             compare_files,
             ocr_status,

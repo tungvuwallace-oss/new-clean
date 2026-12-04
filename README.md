@@ -1255,3 +1255,15 @@ npm run tauri icon src-tauri/icons/source.png
 > 4k→8k theo độ dài; prompt mới cho tổng hợp/suy luận từ tài liệu nhưng cấm thông tin ngoài. Verify: `npm run
 > test:docread` 23/23, test Rust prompt + tham số với Ollama giả lập, svelte-check. Chưa đo với mô hình thật
 > (máy ảo không tải được Ollama).
+
+> **AI LOCAL – bước 2: hồ sơ tài liệu + OCR có sẵn (Full).** Khi thêm file, chạy nền `llm::profile_doc` (JSON,
+> nhiệt độ 0.1, seed 7) tạo hồ sơ: loại giấy tờ (15 loại: hợp đồng, hoá đơn, bài báo khoa học, luận văn…), tiêu
+> đề, tóm tắt, ngày, các bên, số tiền, số hiệu, thời hạn, từ khoá. Mọi số/tên mô hình đưa ra đều được đối chiếu
+> lại với văn bản — cái nào không có trong tài liệu bị bỏ. Hồ sơ lưu cạnh bản tóm tắt (`doc_summaries.profile`),
+> tóm tắt được nhúng vector để tìm theo nghĩa; Xem trước hiện thẻ hồ sơ; khi hỏi đáp, hồ sơ của từng file đi
+> trước các đoạn trích làm "bản đồ" tài liệu. OCR: `enrich::AutoOcr` dùng Apple Vision (osascript JXA, tiếng Việt
+> từ macOS 14) hoặc Windows.Media.Ocr (PowerShell 5.1), đọc được cả PDF scan mà không cần poppler; Tesseract
+> chỉ dùng khi OCR của hệ điều hành không có tiếng Việt hoặc lỗi. Verify: **47/47 test Rust** (hồ sơ bỏ dữ kiện
+> bịa, phân tích kết quả OCR), docread 25/25, intent 50/50, svelte-check. Kịch bản Vision/Windows OCR chưa chạy
+> được trong máy ảo Linux — cần thử trên Mac/Windows thật. Windows chỉ đọc tốt tiếng Việt khi máy có gói OCR
+> tiếng Việt (Cài đặt → Ngôn ngữ → Tiếng Việt).
