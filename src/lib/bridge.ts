@@ -1233,6 +1233,11 @@ export async function ollamaSummarize(text: string, model: string): Promise<stri
   return await invoke<string>("ollama_summarize", { text, model });
 }
 
+/** "Tóm tắt / nói về gì" over whole documents (or part summaries of long ones). */
+export async function ollamaSummarizeRequest(query: string, model: string, contexts: ContextItem[], history?: string): Promise<string> {
+  return await invoke<string>("ollama_summarize_request", { query, model, contexts, history: history ?? null });
+}
+
 /** Suggest starter questions from the user's file names. */
 export async function ollamaSuggest(context: string, model: string): Promise<string[]> {
   return await invoke<string[]>("ollama_suggest", { context, model });

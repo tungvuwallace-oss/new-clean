@@ -26,3 +26,19 @@ _Lập 2026-12-03. Nguyên tắc chia bản: **Lite = mọi thứ không cần A
 - **Chứng chỉ code signing Windows** (hết cảnh báo SmartScreen).
 - Nơi phát hành bản cập nhật (repo public riêng cho bản phát hành, hoặc máy chủ/tên miền).
 - Một máy Windows có **Zalo PC** để xác nhận đường dẫn thư mục Zalo trước khi bật "Dọn Zalo".
+
+## Hướng AI LOCAL (bản Full): trợ lý làm việc trên tài liệu của bạn
+
+Định vị: **trợ lý đọc và xử lý tài liệu riêng tư, chạy trên máy** — không phải "ChatGPT offline". Mô hình
+3–14B làm tốt việc *dựa trên tài liệu* (tóm tắt, trích, giải thích, dịch, soạn theo mẫu, hỏi đáp có nguồn);
+code lo cấu trúc, AI lo ngôn ngữ. Ba nhóm người dùng: sinh viên, văn phòng, nghiên cứu (đến mức NCS).
+
+| Bước | Nội dung | Trạng thái |
+|---|---|---|
+| 1 | Nền tảng hỏi đáp: đọc NGUYÊN VĂN tài liệu nhỏ (≤ ~12k ký tự), tóm tắt kiểu chia phần–gộp cho tài liệu dài, nhận diện "tóm tắt / nói về gì" (kể cả 1 tài liệu), đọc cả ẢNH trong phiên, báo rõ ảnh/scan chưa đọc được (thiếu OCR), nhớ hội thoại, câu hỏi nối tiếp, nhiệt độ thấp + seed cố định, cửa sổ ngữ cảnh tự giãn tới 8k, prompt cho phép tổng hợp nhưng cấm bịa | xong |
+| 2 | "Hồ sơ tài liệu" tạo khi thêm file (tóm tắt, loại giấy tờ, thông tin chính) + OCR tiếng Việt đi kèm bộ cài | chờ |
+| 3 | Không gian làm việc (môn học / dự án / luận án) + nút việc văn phòng: tóm tắt, trích bảng, so sánh 2 bản hợp đồng, biên bản họp từ ghi âm, soạn thư theo mẫu | chờ |
+| 4 | Gói sinh viên: ghi âm bài giảng → chữ → dàn ý; flashcard, câu hỏi ôn, đề cương | chờ |
+| 5 | Gói nghiên cứu: thư viện bài báo (DOI, tác giả, năm), tóm tắt có cấu trúc, bảng tổng quan tài liệu xuất Excel, hỏi trên cả thư viện có trang, trích dẫn APA/IEEE | chờ |
+| 6 | Tìm kiếm lai (từ khoá + vector bge-m3 + xếp hạng lại), mô hình đọc ảnh (Gemma 3 / Qwen2.5-VL), chọn mô hình theo RAM, tích hợp llama.cpp vào app, chế độ nâng cao tuỳ chọn (API key riêng, đồng ý từng lần) | chờ |
+| — | Bộ 50–100 câu hỏi mẫu / nhóm người dùng để đo đúng, nguồn đúng trang, thời gian trên máy 8 GB | chờ |

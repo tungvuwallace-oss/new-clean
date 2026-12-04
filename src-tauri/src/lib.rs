@@ -2287,6 +2287,12 @@ fn ollama_rewrite(query: String, model: String) -> Result<Vec<String>, String> {
     llm::rewrite(&query, &model)
 }
 
+/// "Tóm tắt / tài liệu nói về gì" over whole documents or part-summaries.
+#[tauri::command(async)]
+fn ollama_summarize_request(query: String, model: String, contexts: Vec<llm::ContextItem>, history: Option<String>) -> Result<String, String> {
+    llm::summarize_request(&query, &model, &contexts, &history.unwrap_or_default())
+}
+
 /// Summarize document text (grounded, Vietnamese).
 #[tauri::command(async)]
 fn ollama_summarize(text: String, model: String) -> Result<String, String> {
@@ -3583,6 +3589,7 @@ pub fn run() {
             ollama_answer,
             ollama_rewrite,
             ollama_summarize,
+            ollama_summarize_request,
             ollama_suggest,
             compare_files,
             ocr_status,

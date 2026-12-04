@@ -1,7 +1,8 @@
 import { writable, get } from "svelte/store";
-import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, type SearchHit, type FactHit } from "../bridge";
+import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit } from "../bridge";
 import { aiActive, aiModel } from "./settings";
-import { sessionDocuments } from "./session";
+import { sessionDocuments, sessionSources } from "./session";
+import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, type DocText } from "./docread";
 import { summarizeDocuments } from "./summaries";
 
 export interface ChatMessage {
@@ -148,6 +149,45 @@ export async function runCompare(files: { path: string; name: string }[]): Promi
   }
 }
 
+// Extracted text per source, for whole-document answers (cleared on restart).
+const textCache = new Map<string, DocText>();
+
+async function loadTexts(sources: { path: string; name: string; kind: string }[], onEach?: (i: number) => void): Promise<DocText[]> {
+  const out: DocText[] = [];
+  for (const [i, s] of sources.entries()) {
+    let d = textCache.get(s.path);
+    if (!d) {
+      try {
+        const ex = await extractText(s.path);
+        d = { path: s.path, name: s.name, kind: s.kind, text: ex.ok ? blocksToText(ex.blocks) : "", error: ex.ok ? null : ex.error };
+      } catch (e) {
+        d = { path: s.path, name: s.name, kind: s.kind, text: "", error: errMsg(e) };
+      }
+      // Only cache successes: an image may become readable once OCR is installed.
+      if (d.text) textCache.set(s.path, d);
+    }
+    out.push(d);
+    onEach?.(i + 1);
+  }
+  return out;
+}
+
+/** Long document → part summaries (map step), so the final answer sees all of it. */
+async function condense(d: DocText, budget: number, onPart: () => void): Promise<string> {
+  if (d.text.length <= budget) return d.text;
+  const parts = splitParts(d.text);
+  const sums: string[] = [];
+  for (const p of parts) {
+    try {
+      sums.push((await ollamaSummarize(p, get(aiModel))).trim());
+    } catch {
+      /* skip a failed part */
+    }
+    onPart();
+  }
+  return sums.filter(Boolean).map((s, i) => `(Phần ${i + 1}/${parts.length}) ${s}`).join("\n\n");
+}
+
 export async function sendMessage(q: string): Promise<void> {
   const query = q.trim();
   if (!query) return;
@@ -170,6 +210,9 @@ async function sendMessageInner(query: string): Promise<void> {
     messages.update((m) => m.map((x) => (x.id === botId ? { ...x, ...p } : x)));
 
   const intent: Intent = classifyIntent(query);
+  // Recent conversation (excluding this question and its pending answer).
+  const prior = get(messages).filter((m) => m.id !== botId && !m.loading);
+  const history = historyText(prior.slice(0, -1));
 
   // FACT → answer from regex-extracted evidence (money/…), with citation and a
   // computed total. Deterministic — runs even when Ollama is OFF, never guesses.
@@ -184,6 +227,51 @@ async function sendMessageInner(query: string): Promise<void> {
     } catch {
       /* fall through */
     }
+  }
+
+  // WHOLE-DOCUMENT path (AI on): small sources are read in full; "tóm tắt"
+  // requests read everything (long docs via part summaries). Images without
+  // readable text are explained instead of "nothing found".
+  const sources = get(sessionSources);
+  if (aiActive() && sources.length && intent !== "fact" && !(intent === "compare" && get(sessionDocuments).length >= 2)) {
+    patch({ text: `__overview_progress__:0:${sources.length}` });
+    const texts = await loadTexts(sources, (i) => patch({ text: `__overview_progress__:${i}:${sources.length}` }));
+    const readable = texts.filter((d) => d.text.trim().length > 0);
+    const unreadable = texts.filter((d) => !d.text.trim());
+    const ocrReady = unreadable.some((d) => d.kind === "image") ? (await ocrStatus())[2] : true;
+    const note = unreadable.length ? "\n\n— " + unreadable.map((d) => noTextReason(d, ocrReady)).join("\n— ") : "";
+    if (!readable.length) {
+      patch({ loading: false, ai: false, text: unreadable.map((d) => noTextReason(d, ocrReady)).join("\n\n") });
+      return;
+    }
+    const total = readable.reduce((n, d) => n + d.text.length, 0);
+    const wantsSummary = isSummaryRequest(query) || (intent === "overview" && total <= FULL_BUDGET);
+    if (wantsSummary || total <= FULL_BUDGET) {
+      try {
+        let contexts: { text: string; source: string }[];
+        if (total <= FULL_BUDGET) {
+          contexts = readable.map((d) => ({ text: d.text, source: d.name }));
+        } else {
+          const share = Math.floor(FULL_BUDGET / readable.length);
+          let done = 0;
+          const steps = readable.reduce((n, d) => n + (d.text.length > share ? Math.min(8, Math.ceil(d.text.length / 6000)) : 0), 0);
+          contexts = [];
+          for (const d of readable) {
+            const body = await condense(d, share, () => patch({ text: `__overview_progress__:${++done}:${Math.max(steps, done)}` }));
+            contexts.push({ text: body, source: d.name });
+          }
+        }
+        const ans = wantsSummary
+          ? await ollamaSummarizeRequest(query, get(aiModel), contexts, history)
+          : await ollamaAnswer(query, get(aiModel), contexts, history);
+        patch({ loading: false, ai: true, text: ans + note, hits: [] });
+        return;
+      } catch (e) {
+        patch({ loading: false, ai: false, text: "", error: errMsg(e) });
+        return;
+      }
+    }
+    // Too long to read whole and not a summary → retrieval below.
   }
 
   // Overview → answer from per-document summaries (whole corpus).
@@ -202,7 +290,7 @@ async function sendMessageInner(query: string): Promise<void> {
         }
         if (summaries.length) {
           const contexts = summaries.map((s) => ({ text: s.summary, source: s.name }));
-          const ans = await ollamaAnswer(query, get(aiModel), contexts);
+          const ans = await ollamaAnswer(query, get(aiModel), contexts, history);
           patch({ loading: false, ai: true, text: ans, hits: [] });
           return;
         }
@@ -233,7 +321,9 @@ async function sendMessageInner(query: string): Promise<void> {
   //    terms (e.g. "mô hình kinh doanh" ↔ "business model").
   let hits: SearchHit[] = [];
   try {
-    let queries = [query];
+    // Follow-ups ("còn điều 5?") are searched together with the previous question.
+    const lastUser = [...prior].reverse().find((m) => m.role === "user" && m.text !== query);
+    let queries = isFollowUp(query) && lastUser ? [`${lastUser.text} ${query}`, query] : [query];
     if (aiActive()) {
       try {
         const variants = await ollamaRewrite(query, get(aiModel));
@@ -303,7 +393,11 @@ async function sendMessageInner(query: string): Promise<void> {
     patch({
       loading: false,
       ai: false,
-      text: "Không tìm thấy đoạn nào liên quan trong nguồn của phiên này.",
+      text:
+        "Không tìm thấy đoạn nào liên quan trong nguồn của phiên này." +
+        (get(sessionSources).some((f) => f.kind === "image")
+          ? " Ảnh trong phiên chỉ đọc được qua chữ có trong ảnh (cần OCR) — bật AI để app đọc trực tiếp và báo rõ ảnh nào chưa đọc được."
+          : ""),
     });
     return;
   }
@@ -328,7 +422,7 @@ async function sendMessageInner(query: string): Promise<void> {
         intent === "list"
           ? `${query}\n\n(Liệt kê đầy đủ tất cả các mục tìm được trong nguồn, mỗi mục một dòng. Chỉ dùng thông tin có trong nguồn.)`
           : query;
-      const ans = await ollamaAnswer(framedQuery, get(aiModel), contexts);
+      const ans = await ollamaAnswer(framedQuery, get(aiModel), contexts, history);
       patch({ loading: false, ai: true, text: ans });
     } catch (e) {
       // Ollama failed → fall back to grounded chunks only.

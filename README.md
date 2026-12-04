@@ -1244,3 +1244,14 @@ npm run tauri icon src-tauri/icons/source.png
 > ⌘/Ctrl+Enter hiện trong thư mục. Verify: test Rust finder (bỏ đúng thư mục cấm, khớp tên NFD, xếp hạng, giới hạn),
 > **41/41 test Rust**, intent 50/50, svelte-check, Playwright (⌘K, gõ, ↑↓, Esc, lệnh "tìm file…").
 > Cập nhật tự động và ký số bộ cài: cần quyết định/chứng thư của chủ app — chưa làm.
+
+> **AI LOCAL – bước 1: hỏi đáp mạch lạc hơn (Full).** Nguyên nhân cũ: ảnh không nằm trong danh sách nguồn (chỉ lấy
+> "document"), câu "tóm tắt" không được nhận diện và nhánh tổng quan cần ≥ 2 tài liệu, AI chỉ thấy ~8 mẩu rời,
+> không có lịch sử hội thoại, bước viết lại câu hỏi ngẫu nhiên, prompt cấm suy luận. Nay (`stores/docread.ts`,
+> `chat.ts`, `llm.rs`): nguồn gồm cả ảnh; tài liệu nhỏ đọc nguyên văn (có mốc [Trang n]); "tóm tắt / nói về gì /
+> là gì" → bản tóm tắt có cấu trúc (một câu, ý chính, việc cần làm), tài liệu dài tóm từng phần (tối đa 8, lấy mẫu
+> đều) rồi gộp; nguồn không đọc được → giải thích (chưa có OCR / ảnh không có chữ / scan); 4 lượt hội thoại gần
+> nhất gửi kèm; câu nối tiếp ("còn điều 5?") tìm cùng câu trước; nhiệt độ 0–0.1, seed 7; `num_ctx` tự giãn
+> 4k→8k theo độ dài; prompt mới cho tổng hợp/suy luận từ tài liệu nhưng cấm thông tin ngoài. Verify: `npm run
+> test:docread` 23/23, test Rust prompt + tham số với Ollama giả lập, svelte-check. Chưa đo với mô hình thật
+> (máy ảo không tải được Ollama).

@@ -209,6 +209,23 @@ export const sessionDocuments = derived(session, (s) => {
   return docs;
 });
 
+/** Everything "Hỏi tài liệu" can read in the active session: documents AND
+ *  images (images are read through OCR). sessionDocuments stays documents-only
+ *  for compare. */
+export const sessionSources = derived(session, (s) => {
+  const out: FileEntry[] = [];
+  const seen = new Set<string>();
+  const add = (f: FileEntry) => {
+    if ((f.kind === "document" || f.kind === "image") && !seen.has(f.path)) {
+      seen.add(f.path);
+      out.push(f);
+    }
+  };
+  s.looseFiles.forEach(add);
+  s.folders.forEach((fo) => fo.files.forEach(add));
+  return out;
+});
+
 let store: Store | null = null;
 const FILE = "sessions.json";
 const KEY = "sessions";

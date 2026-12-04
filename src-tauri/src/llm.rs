@@ -147,7 +147,7 @@ SO SÁNH:",
     let resp = ureq::post(&format!("{BASE}/api/generate"))
         .timeout(Duration::from_secs(180))
         .send_json(serde_json::json!({
-            "model": model, "prompt": prompt, "stream": false, "options": { "temperature": 0.2 }
+            "model": model, "prompt": prompt, "stream": false, "options": { "temperature": 0.1, "seed": 7, "num_ctx": ctx_window(&prompt) }
         }))
         .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
     let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
@@ -194,6 +194,57 @@ Yêu cầu: {clipped}",
     }
 }
 
+/// Context window big enough for the prompt + an answer, rounded to 1 KiB tokens.
+/// Vietnamese is ~2.5 characters per token on Qwen/Gemma tokenizers. Capped at
+/// 8192, which a 4B model still runs comfortably on an 8 GB machine.
+pub fn ctx_window(prompt: &str) -> u32 {
+    let need = (prompt.chars().count() as f64 / 2.5) as u32 + 1024;
+    need.clamp(4096, 8192).div_ceil(1024) * 1024
+}
+
+/// Answer a "summarise / what is this about" request over whole documents
+/// (or over part-summaries of long ones). Structured, grounded, deterministic.
+pub fn summarize_request(query: &str, model: &str, contexts: &[ContextItem], history: &str) -> Result<String, String> {
+    summarize_request_at(BASE, query, model, contexts, history)
+}
+
+fn summarize_request_at(base: &str, query: &str, model: &str, contexts: &[ContextItem], history: &str) -> Result<String, String> {
+    if contexts.is_empty() {
+        return Ok("Tài liệu chưa có nội dung đọc được.".to_string());
+    }
+    let mut ctx = String::new();
+    for c in contexts {
+        ctx.push_str(&format!("=== {} ===\n{}\n\n", c.source, c.text));
+    }
+    let history_block = if history.trim().is_empty() {
+        String::new()
+    } else {
+        format!("HỘI THOẠI TRƯỚC ĐÓ (để hiểu yêu cầu):\n{history}\n\n")
+    };
+    let prompt = format!(
+        "{history_block}Bạn là trợ lý đọc tài liệu. Người dùng yêu cầu: \"{query}\"
+
+Hãy làm đúng yêu cầu đó dựa trên nội dung bên dưới, theo dạng:
+1. Một câu nói tài liệu là gì / nói về việc gì.
+2. Các ý chính (3–7 gạch đầu dòng, mỗi ý một dòng, giữ nguyên tên riêng, con số, ngày tháng).
+3. Nếu có: việc cần làm, hạn chót hoặc điểm cần lưu ý.
+Nếu có nhiều tài liệu, làm lần lượt cho từng tài liệu (ghi tên tài liệu làm tiêu đề). Chỉ dùng thông tin có trong nội dung, không thêm kiến thức bên ngoài. Trả lời bằng tiếng Việt nếu yêu cầu bằng tiếng Việt.
+
+NỘI DUNG:
+{ctx}
+KẾT QUẢ:"
+    );
+    let resp = ureq::post(&format!("{base}/api/generate"))
+        .timeout(Duration::from_secs(300))
+        .send_json(serde_json::json!({
+            "model": model, "prompt": prompt, "stream": false,
+            "options": { "temperature": 0.1, "seed": 7, "num_ctx": ctx_window(&prompt) }
+        }))
+        .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
+    let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    Ok(clean_answer(body["response"].as_str().unwrap_or("")))
+}
+
 /// Summarize document text (grounded) in Vietnamese.
 pub fn summarize(text: &str, model: &str) -> Result<String, String> {
     let clipped: String = text.chars().take(6000).collect();
@@ -211,7 +262,7 @@ TÓM TẮT:"
             "model": model,
             "prompt": prompt,
             "stream": false,
-            "options": { "temperature": 0.3 }
+            "options": { "temperature": 0.1, "seed": 7, "num_ctx": 4096 }
         }))
         .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
     let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
@@ -302,7 +353,7 @@ Các cụm từ khoá:"
             "model": model,
             "prompt": prompt,
             "stream": false,
-            "options": { "temperature": 0.3 }
+            "options": { "temperature": 0, "seed": 7 }
         }))
         .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
     let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
@@ -355,7 +406,17 @@ pub fn answer(
     // NOT asked to inline-cite — that only added noise (e.g. a literal "[nguồn]")
     // and hurt small-model quality. Grounding is enforced by the rules below.
     let prompt = format!(
-        "{personalization}{history_block}Bạn là trợ lý trả lời câu hỏi CHỈ dựa trên các đoạn trích được cung cấp dưới đây.\n\nQUY TẮC QUAN TRỌNG NHẤT (BẮT BUỘC):\n1. NGÔN NGỮ: Trả lời bằng ĐÚNG ngôn ngữ của câu hỏi — câu hỏi tiếng Việt thì trả lời HOÀN TOÀN bằng tiếng Việt; câu hỏi tiếng Anh thì trả lời bằng tiếng Anh. TUYỆT ĐỐI KHÔNG dùng ngôn ngữ nào khác (không Indonesia, Mã Lai, Trung, Nhật...).\n2. CHỈ dùng thông tin XUẤT HIỆN TRONG các đoạn trích bên dưới. TUYỆT ĐỐI KHÔNG dùng kiến thức có sẵn của bạn, KHÔNG suy đoán, KHÔNG thêm ví dụ/nguồn/tổ chức bên ngoài.\n3. Nếu các đoạn KHÔNG chứa thông tin trả lời câu hỏi, chỉ trả lời ĐÚNG một câu: \"Không tìm thấy thông tin này trong nguồn.\" — rồi DỪNG. Không bịa, không nói kiến thức chung.\n4. Không nêu tên, con số, tổ chức hay sự kiện nếu chúng không có trong các đoạn.\n5. KHÔNG ghi nhãn nguồn hay ký hiệu như [1], [nguồn] trong câu trả lời.\n\nCÁC ĐOẠN:
+        "{personalization}{history_block}Bạn là trợ lý đọc tài liệu cho người dùng. Hãy trả lời câu hỏi dựa trên NỘI DUNG TÀI LIỆU bên dưới.
+
+CÁCH LÀM:
+- Đọc kỹ toàn bộ nội dung, hiểu ý rồi trả lời mạch lạc bằng lời của bạn: được phép tổng hợp, so sánh, suy luận và giải thích, miễn là dựa trên những gì tài liệu nói.
+- Trả lời thẳng vào câu hỏi trước (1–2 câu), sau đó mới nêu chi tiết hoặc gạch đầu dòng nếu cần.
+- Giữ nguyên tên riêng, con số, ngày tháng như trong tài liệu.
+- KHÔNG đưa thông tin không có trong tài liệu (tên, số liệu, sự kiện, nguồn bên ngoài). Nếu tài liệu chỉ trả lời được một phần, nói rõ phần nào có và phần nào tài liệu không đề cập.
+- Chỉ khi tài liệu hoàn toàn không liên quan đến câu hỏi mới trả lời: \"Tài liệu không có thông tin này.\"
+- Trả lời bằng đúng ngôn ngữ của câu hỏi (hỏi tiếng Việt thì trả lời tiếng Việt). Không ghi ký hiệu nguồn như [1].
+
+NỘI DUNG TÀI LIỆU:
 {ctx}
 CÂU HỎI: {query}
 
@@ -363,15 +424,13 @@ TRẢ LỜI:"
     );
 
     let resp = ureq::post(&format!("{BASE}/api/generate"))
-        .timeout(Duration::from_secs(180))
+        .timeout(Duration::from_secs(300))
         .send_json(serde_json::json!({
             "model": model,
             "prompt": prompt,
             "stream": false,
-            // Larger context window: the prompt now carries conversation history +
-            // up to 8 evidence passages + profile. The Ollama default (~2048) would
-            // truncate and drop evidence, hurting grounded answers. 4096 fits on 8GB.
-            "options": { "temperature": 0.2, "num_ctx": 4096 }
+            // Low temperature + fixed seed: the same question gets the same answer.
+            "options": { "temperature": 0.1, "seed": 7, "num_ctx": ctx_window(&prompt) }
         }))
         .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
     let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
@@ -436,6 +495,23 @@ mod tests {
         (base, h)
     }
     use std::io::Read;
+
+    #[test]
+    fn whole_document_prompts_are_grounded_and_deterministic() {
+        let (base, h) = fake_ollama(vec!["Đây là hợp đồng thuê nhà.\n- Bên A: Nguyễn Văn An"]);
+        let ctx = vec![ContextItem { text: "HỢP ĐỒNG THUÊ NHÀ\nBên A: Nguyễn Văn An\n[Trang 2]\nGiá thuê 8.000.000 đồng/tháng".into(), source: "hop-dong.pdf".into() }];
+        let out = summarize_request_at(&base, "tóm tắt nội dung", "qwen3:4b", &ctx, "Người dùng: chào").unwrap();
+        assert!(out.starts_with("Đây là hợp đồng"));
+        let seen = h.join().unwrap();
+        let p = seen[0]["prompt"].as_str().unwrap();
+        assert!(p.contains("Giá thuê 8.000.000") && p.contains("=== hop-dong.pdf ===") && p.contains("tóm tắt nội dung") && p.contains("Người dùng: chào"));
+        assert_eq!(seen[0]["options"]["temperature"], 0.1);
+        assert_eq!(seen[0]["options"]["seed"], 7);
+        assert_eq!(seen[0]["options"]["num_ctx"], 4096);
+        // A long prompt gets a bigger window, never above 8192.
+        assert_eq!(ctx_window(&"a".repeat(12_000)), 6144);
+        assert_eq!(ctx_window(&"a".repeat(100_000)), 8192);
+    }
 
     #[test]
     fn parse_command_validates_model_output() {
