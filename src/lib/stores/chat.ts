@@ -1,7 +1,8 @@
 import { writable, get } from "svelte/store";
-import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit } from "../bridge";
+import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit, type Change } from "../bridge";
 import { aiActive, aiModel } from "./settings";
-import { sessionDocuments, sessionSources } from "./session";
+import { sessionDocuments, sessionSources, activeSessionKind } from "./session";
+import { roleHint } from "./work";
 import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, profileContext, type DocText } from "./docread";
 import { summarizeDocuments, profilesFor } from "./summaries";
 
@@ -13,6 +14,10 @@ export interface ChatMessage {
   ai: boolean; // answer was AI-synthesized
   loading: boolean;
   error: string | null;
+  /** Step 3: a result that can be saved as Word / Excel. */
+  doc?: { type: "docx" | "xlsx"; name: string; rows?: string[][]; text?: string };
+  /** Step 3: exact differences between two versions. */
+  changes?: Change[];
 }
 
 export const messages = writable<ChatMessage[]>([]);
@@ -149,10 +154,21 @@ export async function runCompare(files: { path: string; name: string }[]): Promi
   }
 }
 
+/** Step 3: add a user line + a pending answer; returns a patcher for the answer. */
+export function startTask(userText: string): (p: Partial<ChatMessage>) => void {
+  const botId = ++mid;
+  messages.update((m) => [
+    ...m,
+    { id: ++mid, role: "user", text: userText, hits: [], ai: false, loading: false, error: null },
+    { id: botId, role: "assistant", text: "__task__", hits: [], ai: true, loading: true, error: null },
+  ]);
+  return (p) => messages.update((m) => m.map((x) => (x.id === botId ? { ...x, ...p } : x)));
+}
+
 // Extracted text per source, for whole-document answers (cleared on restart).
 const textCache = new Map<string, DocText>();
 
-async function loadTexts(sources: { path: string; name: string; kind: string }[], onEach?: (i: number) => void): Promise<DocText[]> {
+export async function loadTexts(sources: { path: string; name: string; kind: string }[], onEach?: (i: number) => void): Promise<DocText[]> {
   const out: DocText[] = [];
   for (const [i, s] of sources.entries()) {
     let d = textCache.get(s.path);
@@ -173,7 +189,7 @@ async function loadTexts(sources: { path: string; name: string; kind: string }[]
 }
 
 /** Long document → part summaries (map step), so the final answer sees all of it. */
-async function condense(d: DocText, budget: number, onPart: () => void): Promise<string> {
+export async function condense(d: DocText, budget: number, onPart: () => void): Promise<string> {
   if (d.text.length <= budget) return d.text;
   const parts = splitParts(d.text);
   const sums: string[] = [];
@@ -212,7 +228,8 @@ async function sendMessageInner(query: string): Promise<void> {
   const intent: Intent = classifyIntent(query);
   // Recent conversation (excluding this question and its pending answer).
   const prior = get(messages).filter((m) => m.id !== botId && !m.loading);
-  const history = historyText(prior.slice(0, -1));
+  const role = roleHint(get(activeSessionKind));
+  const history = [role, historyText(prior.slice(0, -1))].filter(Boolean).join("\n");
 
   // FACT → answer from regex-extracted evidence (money/…), with citation and a
   // computed total. Deterministic — runs even when Ollama is OFF, never guesses.

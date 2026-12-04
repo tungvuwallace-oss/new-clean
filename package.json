@@ -12,7 +12,8 @@
     "test:intent": "node --experimental-strip-types src/lib/intent.test.mjs",
     "tauri": "tauri",
     "tauri:build:lite": "tauri build --config src-tauri/tauri.lite.conf.json -- --no-default-features",
-    "test:docread": "node --experimental-strip-types src/lib/docread.test.mjs"
+    "test:docread": "node --experimental-strip-types src/lib/docread.test.mjs",
+    "test:work": "node --experimental-strip-types src/lib/work.test.mjs"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",

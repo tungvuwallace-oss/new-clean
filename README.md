@@ -1267,3 +1267,17 @@ npm run tauri icon src-tauri/icons/source.png
 > bịa, phân tích kết quả OCR), docread 25/25, intent 50/50, svelte-check. Kịch bản Vision/Windows OCR chưa chạy
 > được trong máy ảo Linux — cần thử trên Mac/Windows thật. Windows chỉ đọc tốt tiếng Việt khi máy có gói OCR
 > tiếng Việt (Cài đặt → Ngôn ngữ → Tiếng Việt).
+
+> **AI LOCAL – bước 3: không gian làm việc + việc nhanh văn phòng.** Mỗi phiên chọn "dùng cho": Chung, Môn học,
+> Luận văn/nghiên cứu, Dự án, Văn phòng — đổi thứ tự nút và thêm một dòng bối cảnh cho AI (sinh viên: giải thích
+> dễ hiểu; nghiên cứu: chặt chẽ, ghi nguồn; văn phòng: chú ý số hiệu, ngày, tiền, hạn). Nút **⚡ Việc nhanh**
+> (`QuickActions.svelte`, `stores/work.ts`, `stores/worktasks.ts`, `workdocs.rs`): tóm tắt; **trích bảng ra Excel**
+> ("8.000.000 đồng", "1.234,5" thành số thật, SĐT/CCCD/MST giữ dạng chữ, số không có trong tài liệu bị để trống);
+> **so sánh 2 bản** từng điều/khoản bằng thuật toán LCS (bỏ qua khác biệt xuống dòng; chạy cả bản Lite, không cần
+> AI), AI giải thích ảnh hưởng, xuất báo cáo Word; **biên bản họp** và **soạn văn bản** theo 8 mẫu Việt Nam — thiếu
+> thông tin thì để […], không bịa; sửa trực tiếp trước khi lưu. File Word theo NĐ 30/2020 (A4, lề 20/20/30/15 mm,
+> Times New Roman 13, Quốc hiệu – Tiêu ngữ căn giữa, tiêu ngữ gạch chân, bảng có khung), lưu vào
+> Tài liệu/BIZZTALK, không ghi đè. Verify: **51/51 test Rust** (số kiểu VN, so sánh điều khoản, docx/xlsx, prompt
+> + chống bịa với Ollama giả lập), `npm run test:work` 11/11, docread 25/25, intent 50/50, svelte-check,
+> Playwright (chọn loại không gian, việc nhanh, so sánh → lưu Word, soạn đơn → sửa → lưu, trích bảng → lưu
+> Excel), mở file Word/Excel bằng LibreOffice. Chưa đo với mô hình Ollama thật.

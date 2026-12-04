@@ -34,6 +34,8 @@ export interface WorkSession {
   createdAt: number;
   folders: FolderEntry[];
   looseFiles: FileEntry[];
+  /** Step 3: what this workspace is for ("mon_hoc", "luan_an", "van_phong"…). */
+  kind?: string;
 }
 
 interface SessionsData {
@@ -184,6 +186,16 @@ export async function runIndex(): Promise<void> {
 // --- derived views ---
 export const sessionList = derived(data, (d) => d.sessions);
 export const activeSessionId = derived(data, (d) => d.activeId);
+export const activeSessionKind = derived(data, (d) => d.sessions.find((s) => s.id === d.activeId)?.kind ?? "chung");
+
+/** Set what the active workspace is for (changes quick actions + AI tone). */
+export function setSessionKind(kind: string): void {
+  data.update((d) => {
+    const next = { ...d, sessions: d.sessions.map((s) => (s.id === d.activeId ? { ...s, kind } : s)) };
+    void persist(next);
+    return next;
+  });
+}
 export const activeSessionName = derived(
   data,
   (d) => d.sessions.find((s) => s.id === d.activeId)?.name ?? "",

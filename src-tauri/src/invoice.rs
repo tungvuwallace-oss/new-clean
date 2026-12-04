@@ -238,7 +238,7 @@ pub fn organize(inputs: &[PathBuf], on_progress: Progress) -> Result<InvoiceRepo
 // Minimal XLSX writer (one sheet, inline strings, number format, totals row)
 // ---------------------------------------------------------------------------
 
-fn xml_esc(s: &str) -> String {
+pub(crate) fn xml_esc(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control() || *c == '\t')
         .collect::<String>()
@@ -248,7 +248,7 @@ fn xml_esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn col(i: usize) -> String {
+pub(crate) fn col(i: usize) -> String {
     let mut n = i + 1;
     let mut s = String::new();
     while n > 0 {

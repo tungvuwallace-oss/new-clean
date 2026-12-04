@@ -370,6 +370,159 @@ TÀI LIỆU:
     profile_from_json(&v, text).ok_or_else(|| "AI không lập được hồ sơ tài liệu".to_string())
 }
 
+// ---- Local AI step 3: office work ----------------------------------------
+
+fn generate_at(base: &str, model: &str, prompt: &str, json: bool, temperature: f32) -> Result<String, String> {
+    let mut req = serde_json::json!({
+        "model": model, "prompt": prompt, "stream": false,
+        "options": { "temperature": temperature, "seed": 7, "num_ctx": ctx_window(prompt) }
+    });
+    if json {
+        req["format"] = "json".into();
+    }
+    let resp = ureq::post(&format!("{base}/api/generate"))
+        .timeout(Duration::from_secs(300))
+        .send_json(req)
+        .map_err(|e| format!("Không gọi được Ollama: {e}"))?;
+    let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    Ok(body["response"].as_str().unwrap_or("").trim().to_string())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ExtractedTable {
+    pub title: String,
+    /// Header first, then data rows (all strings, same width).
+    pub rows: Vec<Vec<String>>,
+    /// Number cells blanked because the value is not in the document.
+    pub dropped: usize,
+}
+
+/// Turn the model's {title, columns, rows} into a table, blanking every number
+/// that does not appear in the source (no invented figures reach Excel).
+pub fn table_from_json(v: &serde_json::Value, source: &str) -> Option<ExtractedTable> {
+    let cell = |x: &serde_json::Value| match x {
+        serde_json::Value::String(s) => s.trim().to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    let cols: Vec<String> = v["columns"].as_array()?.iter().map(cell).filter(|c| !c.is_empty()).take(12).collect();
+    if cols.is_empty() {
+        return None;
+    }
+    let digits: String = source.chars().filter(|c| c.is_ascii_digit()).collect();
+    let mut dropped = 0;
+    let mut rows = vec![cols.clone()];
+    for r in v["rows"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().take(500) {
+        let cells: Vec<serde_json::Value> = match r {
+            serde_json::Value::Array(a) => a.clone(),
+            serde_json::Value::Object(o) => cols.iter().map(|c| o.get(c).cloned().unwrap_or(serde_json::Value::Null)).collect(),
+            _ => continue,
+        };
+        let mut row: Vec<String> = cells.iter().take(cols.len()).map(cell).collect();
+        row.resize(cols.len(), String::new());
+        for c in row.iter_mut() {
+            let d: String = c.chars().filter(|ch| ch.is_ascii_digit()).collect();
+            // Compare digits only: "8.000.000 đ" in the text = "8000000" from the model.
+            let d_trim = d.trim_end_matches('0');
+            if d.len() >= 3 && !digits.contains(&d) && (d_trim.len() < 2 || !digits.contains(d_trim)) {
+                c.clear();
+                dropped += 1;
+            }
+        }
+        if row.iter().any(|c| !c.is_empty()) {
+            rows.push(row);
+        }
+    }
+    if rows.len() < 2 {
+        return None;
+    }
+    let title = v["title"].as_str().map(str::trim).filter(|t| !t.is_empty()).unwrap_or("Bảng trích xuất").chars().take(80).collect();
+    Some(ExtractedTable { title, rows, dropped })
+}
+
+pub fn extract_table(text: &str, request: &str, model: &str) -> Result<ExtractedTable, String> {
+    extract_table_at(BASE, text, request, model)
+}
+
+fn extract_table_at(base: &str, text: &str, request: &str, model: &str) -> Result<ExtractedTable, String> {
+    let clipped: String = text.chars().take(14_000).collect();
+    let want = if request.trim().is_empty() { "các số liệu, khoản mục, danh sách quan trọng nhất trong tài liệu" } else { request.trim() };
+    let prompt = format!(
+        "Trích từ tài liệu dưới đây một BẢNG gồm: {want}.
+Trả về DUY NHẤT JSON: {{\"title\": <tên bảng ngắn>, \"columns\": [<tên cột tiếng Việt>], \"rows\": [[<giá trị từng cột>], ...]}}
+Quy tắc: chép số, ngày, tên ĐÚNG như trong tài liệu (giữ cách viết Việt Nam như 8.000.000, 05/03/2025); không có thì để \"\"; không tự tính, không bịa thêm dòng; tối đa 12 cột.
+
+TÀI LIỆU:
+{clipped}"
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.0)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    table_from_json(&v, text).ok_or_else(|| "Không tìm thấy dữ liệu dạng bảng phù hợp trong tài liệu.".to_string())
+}
+
+/// Explain exact (code-computed) differences between two versions.
+pub fn explain_changes(changes: &str, old_name: &str, new_name: &str, model: &str) -> Result<String, String> {
+    explain_changes_at(BASE, changes, old_name, new_name, model)
+}
+
+fn explain_changes_at(base: &str, changes: &str, old_name: &str, new_name: &str, model: &str) -> Result<String, String> {
+    let clipped: String = changes.chars().take(12_000).collect();
+    let prompt = format!(
+        "Dưới đây là danh sách thay đổi CHÍNH XÁC (do máy so từng câu) giữa bản cũ \"{old_name}\" và bản mới \"{new_name}\".
+Viết bằng tiếng Việt, dễ hiểu cho người không chuyên luật:
+1. Một câu tổng quát: bản mới thay đổi gì là chính.
+2. Với từng thay đổi QUAN TRỌNG (tiền, thời hạn, trách nhiệm, phạt, quyền lợi): ghi số thứ tự thay đổi, nói rõ trước–sau và ảnh hưởng tới các bên.
+3. Những điểm nên hỏi lại hoặc cân nhắc trước khi ký.
+CHỈ dựa vào danh sách thay đổi, không thêm thông tin ngoài; thay đổi nhỏ về chữ (chính tả, dấu câu) thì gộp lại một dòng.
+
+THAY ĐỔI:
+{clipped}"
+    );
+    generate_at(base, model, &prompt, false, 0.1)
+}
+
+/// Document templates people draft most in Vietnamese offices and schools.
+pub const DRAFT_KINDS: &[(&str, &str)] = &[
+    ("bien_ban_hop", "BIÊN BẢN HỌP theo mẫu hành chính: Quốc hiệu – Tiêu ngữ; tên văn bản; thời gian, địa điểm; thành phần (chủ trì, thư ký, người tham dự); nội dung (mỗi vấn đề một mục ##, ý kiến chính); kết luận; BẢNG phân công | Việc | Người thực hiện | Thời hạn |; giờ kết thúc; chỗ ký THƯ KÝ và CHỦ TRÌ."),
+    ("don_xin_nghi", "ĐƠN XIN NGHỈ PHÉP: Quốc hiệu – Tiêu ngữ; địa danh, ngày … tháng … năm …; tên đơn; Kính gửi; thông tin người làm đơn (họ tên, chức vụ, bộ phận); thời gian nghỉ từ ngày … đến ngày …; lý do; bàn giao công việc cho ai; cam kết; người làm đơn ký, ghi rõ họ tên."),
+    ("cong_van", "CÔNG VĂN theo Nghị định 30/2020/NĐ-CP: tên cơ quan; Số: …/…; V/v (trích yếu); Quốc hiệu – Tiêu ngữ; địa danh, ngày … tháng … năm …; Kính gửi; nội dung (căn cứ, nội dung chính, đề nghị); Nơi nhận (- Như trên; - Lưu: VT); chức vụ, chữ ký, họ tên người ký."),
+    ("to_trinh", "TỜ TRÌNH đề xuất: tên đơn vị; Số; Quốc hiệu – Tiêu ngữ; tên văn bản TỜ TRÌNH về việc …; Kính gửi; sự cần thiết; nội dung đề xuất (## từng mục); kinh phí/nguồn lực nếu có; kiến nghị; Nơi nhận; người trình ký."),
+    ("thong_bao", "THÔNG BÁO nội bộ: tên đơn vị; Số; Quốc hiệu – Tiêu ngữ; THÔNG BÁO về việc …; nội dung (thời gian, địa điểm, đối tượng, yêu cầu); Nơi nhận; người ký."),
+    ("giay_uy_quyen", "GIẤY ỦY QUYỀN: Quốc hiệu – Tiêu ngữ; tên văn bản; căn cứ; BÊN ỦY QUYỀN (họ tên, ngày sinh, số CCCD, nơi cấp, địa chỉ); BÊN NHẬN ỦY QUYỀN (như trên); nội dung ủy quyền; thời hạn; cam kết; chữ ký hai bên."),
+    ("email", "EMAIL công việc tiếng Việt, lịch sự: dòng 'Tiêu đề: …'; 'Kính gửi Anh/Chị …,'; mở đầu ngắn; nội dung chính rõ ràng (gạch đầu dòng nếu nhiều ý); đề nghị/việc cần làm và hạn; 'Trân trọng,'; chữ ký (họ tên, chức vụ, điện thoại). KHÔNG dùng Quốc hiệu."),
+    ("thu_xin_viec", "THƯ XIN VIỆC: địa danh, ngày; Kính gửi Phòng Nhân sự …; vị trí ứng tuyển và nơi biết tin tuyển dụng; học vấn, kinh nghiệm, kỹ năng phù hợp; lý do muốn làm ở công ty; mong được phỏng vấn; Trân trọng; họ tên, điện thoại, email. KHÔNG dùng Quốc hiệu."),
+];
+
+pub fn draft_document(kind: &str, notes: &str, context: &str, model: &str) -> Result<String, String> {
+    draft_document_at(BASE, kind, notes, context, model)
+}
+
+fn draft_document_at(base: &str, kind: &str, notes: &str, context: &str, model: &str) -> Result<String, String> {
+    let spec = DRAFT_KINDS.iter().find(|(k, _)| *k == kind).map(|(_, s)| *s).ok_or("Không có mẫu văn bản này")?;
+    let notes: String = notes.chars().take(4000).collect();
+    let ctx: String = context.chars().take(10_000).collect();
+    let prompt = format!(
+        "Soạn {spec}
+
+Quy tắc bắt buộc:
+- Tiếng Việt chuẩn mực, văn phong hành chính – công sở Việt Nam, xưng hô đúng mực.
+- CHỈ dùng thông tin trong GHI CHÚ và TÀI LIỆU. Thiếu thông tin nào thì để chỗ trống dạng […] (vd: [họ tên], [ngày]); TUYỆT ĐỐI không bịa tên, số, ngày.
+- Ngày viết kiểu \"ngày 05 tháng 3 năm 2026\" hoặc dd/mm/yyyy; tiền viết 8.000.000 đồng.
+- Định dạng: dòng bắt đầu bằng \"# \" là tên văn bản; \"## \" là đề mục; \"- \" là gạch đầu dòng; bảng viết dạng | cột | cột |. Không dùng ``` hay giải thích thêm ngoài văn bản.
+
+GHI CHÚ CỦA NGƯỜI DÙNG:
+{notes}
+
+TÀI LIỆU LIÊN QUAN:
+{ctx}
+
+VĂN BẢN:"
+    );
+    let out = generate_at(base, model, &prompt, false, 0.2)?;
+    Ok(out.trim_start_matches("```markdown").trim_start_matches("```").trim_end_matches("```").trim().to_string())
+}
+
 /// Name a topic cluster in 2-4 words, grounded in the file names + summaries.
 /// Returns a short Vietnamese label like "Hồ sơ visa Nhật" or "Tờ khai thuế".
 pub fn label_topic(context: &str, model: &str) -> Result<String, String> {
@@ -654,5 +807,35 @@ mod tests {
         assert_eq!(seen[0]["format"], "json");
         assert_eq!(seen[0]["options"]["seed"], 7);
         assert!(seen[0]["prompt"].as_str().unwrap().contains("Bên B: Công ty TNHH Minh Phát"));
+    }
+
+    #[test]
+    fn office_tasks_are_grounded() {
+        let src = "BẢNG CHI PHÍ\nTiền nhà: 8.000.000 đồng\nTiền điện: 1.250.000 đồng\nNgày 05/03/2025";
+        let (base, h) = fake_ollama(vec![
+            r#"{"title":"Chi phí","columns":["Khoản","Số tiền"],"rows":[["Tiền nhà","8.000.000"],{"Khoản":"Tiền điện","Số tiền":1250000},["Tiền nước","777.777"]]}"#,
+            r#"{"columns":[],"rows":[]}"#,
+            "Bản mới tăng giá thuê.",
+            "```\n# ĐƠN XIN NGHỈ PHÉP\nKính gửi: [tên người nhận]\n```",
+        ]);
+        let t = extract_table_at(&base, src, "các khoản chi", "m").unwrap();
+        assert_eq!(t.rows[0], vec!["Khoản", "Số tiền"]);
+        assert_eq!(t.rows[1], vec!["Tiền nhà", "8.000.000"]);
+        assert_eq!(t.rows[2], vec!["Tiền điện", "1250000"]);
+        assert_eq!(t.rows[3], vec!["Tiền nước", ""], "invented amount blanked");
+        assert_eq!(t.dropped, 1);
+        assert!(extract_table_at(&base, src, "", "m").is_err());
+        let e = explain_changes_at(&base, "1. SỬA (Điều 1): …", "cu.pdf", "moi.pdf", "m").unwrap();
+        assert_eq!(e, "Bản mới tăng giá thuê.");
+        let d = draft_document_at(&base, "don_xin_nghi", "nghỉ 3 ngày", "", "m").unwrap();
+        assert!(d.starts_with("# ĐƠN XIN NGHỈ PHÉP") && !d.contains("```"));
+        assert!(draft_document_at(&base, "khong_co", "", "", "m").is_err());
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["format"], "json");
+        assert_eq!(seen[0]["options"]["temperature"], 0.0);
+        assert!(seen[0]["prompt"].as_str().unwrap().contains("các khoản chi"));
+        assert!(seen[2]["prompt"].as_str().unwrap().contains("cu.pdf"));
+        let p = seen[3]["prompt"].as_str().unwrap();
+        assert!(p.contains("ĐƠN XIN NGHỈ PHÉP") && p.contains("nghỉ 3 ngày") && p.contains("không bịa"));
     }
 }

@@ -1,0 +1,17 @@
+import { actionsFor, roleHint, tableToMarkdown, draftTitle, changeCount, WS_KINDS, DRAFT_TEMPLATES } from "./stores/work.ts";
+let fail = 0, n = 0;
+const ok = (c, m) => { n++; if (!c) { fail++; console.log("FAIL", m); } };
+ok(actionsFor("van_phong", true)[0] === "soan_van_ban", "office starts with drafting");
+ok(actionsFor("mon_hoc", true)[0] === "tom_tat", "study starts with summary");
+ok(JSON.stringify(actionsFor("van_phong", false)) === '["so_sanh"]', "Lite/AI off keeps only exact compare");
+ok(actionsFor("la", true).length === 5, "unknown kind → default order");
+ok(roleHint("chung") === "" && roleHint("luan_an").includes("nguồn"), "role hints");
+ok(WS_KINDS.length === 5 && DRAFT_TEMPLATES.every((t) => t.label && t.ph), "lists");
+const md = tableToMarkdown([["Khoản", "Số tiền"], ["Tiền | nhà", "8.000.000"]]);
+ok(md === "| Khoản | Số tiền |\n|---|---|\n| Tiền / nhà | 8.000.000 |", "markdown table: " + md);
+ok(/^Đơn xin nghỉ phép \d\d-\d\d-\d{4}$/.test(draftTitle("CỘNG HOÀ\n# ĐƠN XIN NGHỈ PHÉP\n...", "x")), "draft title: " + draftTitle("# ĐƠN XIN NGHỈ PHÉP", "x"));
+ok(draftTitle("không có tiêu đề", "Email").startsWith("Email "), "fallback title");
+ok(changeCount([{ kind: "sua" }, { kind: "sua" }, { kind: "them" }]) === "Bản mới có 2 chỗ sửa, 1 chỗ thêm.", "change count");
+ok(changeCount([]).startsWith("Hai bản giống nhau"), "no change");
+console.log(`${n - fail}/${n} pass`);
+process.exit(fail ? 1 : 0);

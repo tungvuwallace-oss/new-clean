@@ -10,6 +10,7 @@ mod cleaner;
 mod similar;
 mod tools;
 mod office;
+mod workdocs;
 mod dossier;
 mod transfer;
 mod vault;
@@ -2357,6 +2358,44 @@ fn save_doc_summary(doc_id: i64, summary: String, state: State<AppState>) -> Res
         .map_err(|e| e.to_string())
 }
 
+// ---- Local AI step 3: office work ------------------------------------------
+
+/// Exact clause-level differences between two versions (no AI).
+#[tauri::command(async)]
+fn work_diff(old_text: String, new_text: String) -> Vec<workdocs::Change> {
+    workdocs::diff_versions(&old_text, &new_text)
+}
+
+/// The model explains the computed differences in plain Vietnamese.
+#[tauri::command(async)]
+fn work_explain_changes(changes: Vec<workdocs::Change>, old_name: String, new_name: String, model: String) -> Result<String, String> {
+    llm::explain_changes(&workdocs::changes_text(&changes, 600), &old_name, &new_name, &model)
+}
+
+#[tauri::command(async)]
+fn work_extract_table(text: String, request: String, model: String) -> Result<llm::ExtractedTable, String> {
+    llm::extract_table(&text, &request, &model)
+}
+
+#[tauri::command(async)]
+fn work_draft(kind: String, notes: String, context: String, model: String) -> Result<String, String> {
+    llm::draft_document(&kind, &notes, &context, &model)
+}
+
+/// Save a draft as Word in Documents/BIZZTALK; returns the file's path.
+#[tauri::command(async)]
+fn work_export_docx(name: String, text: String, app: tauri::AppHandle) -> Result<String, String> {
+    let p = workdocs::export_path(app.path().document_dir().ok(), &name, "docx");
+    workdocs::write_docx(&p, &text).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Save a table as Excel in Documents/BIZZTALK; returns the file's path.
+#[tauri::command(async)]
+fn work_export_xlsx(name: String, rows: Vec<Vec<String>>, app: tauri::AppHandle) -> Result<String, String> {
+    let p = workdocs::export_path(app.path().document_dir().ok(), &name, "xlsx");
+    workdocs::write_table_xlsx(&p, &name, &rows).map(|p| p.to_string_lossy().to_string())
+}
+
 /// Local AI step 2: build a document profile (type, summary, key facts).
 #[tauri::command(async)]
 fn ollama_profile(text: String, name: String, model: String) -> Result<llm::DocProfile, String> {
@@ -3633,6 +3672,12 @@ pub fn run() {
             ollama_summarize,
             ollama_summarize_request,
             ollama_profile,
+            work_diff,
+            work_explain_changes,
+            work_extract_table,
+            work_draft,
+            work_export_docx,
+            work_export_xlsx,
             save_doc_profile,
             doc_profiles,
             ollama_suggest,

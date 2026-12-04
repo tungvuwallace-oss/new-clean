@@ -1324,3 +1324,44 @@ function devListing(path: string): DirListing {
         ];
   return { path, parent: path === "/Users/mac" ? "/Users" : "/Users/mac", entries };
 }
+
+// ---- Local AI step 3: office work -----------------------------------------
+
+/** One clause-level difference between two versions ("them" / "bo" / "sua"). */
+export interface Change {
+  kind: "them" | "bo" | "sua";
+  clause: string;
+  old: string;
+  new: string;
+}
+
+export interface ExtractedTable {
+  title: string;
+  rows: string[][];
+  dropped: number;
+}
+
+export async function workDiff(oldText: string, newText: string): Promise<Change[]> {
+  return await invoke<Change[]>("work_diff", { oldText, newText });
+}
+
+export async function workExplainChanges(changes: Change[], oldName: string, newName: string, model: string): Promise<string> {
+  return await invoke<string>("work_explain_changes", { changes, oldName, newName, model });
+}
+
+export async function workExtractTable(text: string, request: string, model: string): Promise<ExtractedTable> {
+  return await invoke<ExtractedTable>("work_extract_table", { text, request, model });
+}
+
+export async function workDraft(kind: string, notes: string, context: string, model: string): Promise<string> {
+  return await invoke<string>("work_draft", { kind, notes, context, model });
+}
+
+/** Save to Documents/BIZZTALK; returns the saved file's path. */
+export async function workExportDocx(name: string, text: string): Promise<string> {
+  return await invoke<string>("work_export_docx", { name, text });
+}
+
+export async function workExportXlsx(name: string, rows: string[][]): Promise<string> {
+  return await invoke<string>("work_export_xlsx", { name, rows });
+}

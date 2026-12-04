@@ -1,7 +1,11 @@
 <script lang="ts">
   import { tick, onMount } from "svelte";
   import { get } from "svelte/store";
-  import { selectedPath, previewFile, activeSessionId, sessionDocuments, session, totalFiles } from "../stores/session";
+  import { selectedPath, previewFile, activeSessionId, sessionDocuments, session, totalFiles, activeSessionKind, setSessionKind } from "../stores/session";
+  import { WS_KINDS } from "../stores/work";
+  import { workExportDocx, workExportXlsx, openFilePath, revealInFileManager } from "../bridge";
+  import type { ChatMessage } from "../stores/chat";
+  import QuickActions from "./QuickActions.svelte";
   import { messages, sendMessage, clearChat, loadSessionChat, runCompare, searchTarget } from "../stores/chat";
   import { ollama, aiEnabled, aiModel } from "../stores/settings";
   import { ollamaSuggest, type SearchHit } from "../bridge";
@@ -12,6 +16,31 @@
   let input = $state("");
   let scroller = $state<HTMLElement | null>(null);
   let comparing = $state(false);
+  let showQA = $state(false);
+  // Step 3: saved files / edited drafts, per message id.
+  let saved = $state<Record<number, string>>({});
+  let saveErr = $state<Record<number, string>>({});
+  let edits = $state<Record<number, string>>({});
+  let editing = $state<Record<number, boolean>>({});
+
+  async function saveDoc(m: ChatMessage) {
+    if (!m.doc) return;
+    try {
+      const p = m.doc.type === "xlsx"
+        ? await workExportXlsx(m.doc.name, m.doc.rows ?? [])
+        : await workExportDocx(m.doc.name, edits[m.id] ?? m.doc.text ?? m.text);
+      saved = { ...saved, [m.id]: p };
+      saveErr = { ...saveErr, [m.id]: "" };
+    } catch (e) {
+      saveErr = { ...saveErr, [m.id]: String(e) };
+    }
+  }
+  function copyText(m: ChatMessage) {
+    void navigator.clipboard?.writeText(plainDraft(edits[m.id] ?? m.doc?.text ?? m.text)).catch(() => {});
+  }
+  /** Draft without Markdown marks, as it will look in Word. */
+  const plainDraft = (x: string) => x.replace(/^#{1,3}\s+/gm, "").replace(/\*\*/g, "");
+  const KIND_LABEL: Record<string, string> = { sua: "Sửa", them: "Thêm", bo: "Bỏ" };
   let cmpSel = $state<string[]>([]);
 
   function toggleCmp(path: string) {
@@ -59,7 +88,8 @@
 
   // A grounded-generative answer that punts ("không tìm thấy") while sources
   // exist is confusing — treat it as low-confidence and foreground the sources.
-  function weakAnswer(text: string): boolean {
+  function weakAnswer(text: string, m?: ChatMessage): boolean {
+    if (m && (m.doc || m.changes)) return false;
     return /kh[ôo]ng t[ìi]m th[ấa]y/i.test(text);
   }
 
@@ -119,6 +149,56 @@
     </div>
   {/snippet}
 
+  {#snippet taskResult(m: ChatMessage)}
+    {#if m.changes?.length}
+      <details class="changes" open={m.changes.length <= 12}>
+        <summary>Xem {m.changes.length} thay đổi chi tiết</summary>
+        <ol>
+          {#each m.changes.slice(0, 60) as c, i (i)}
+            <li class="chg {c.kind}">
+              <span class="chg-k">{KIND_LABEL[c.kind]}{c.clause ? ` · ${c.clause}` : ""}</span>
+              {#if c.old}<span class="chg-old">{c.old}</span>{/if}
+              {#if c.new}<span class="chg-new">{c.new}</span>{/if}
+            </li>
+          {/each}
+        </ol>
+        {#if m.changes.length > 60}<p class="thinking">… và {m.changes.length - 60} thay đổi nữa (có đủ trong file Word).</p>{/if}
+      </details>
+    {/if}
+    {#if m.doc?.rows}
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr>{#each m.doc.rows[0] as h, i (i)}<th>{h}</th>{/each}</tr></thead>
+          <tbody>
+            {#each m.doc.rows.slice(1, 41) as r, ri (ri)}<tr>{#each r as c, ci (ci)}<td>{c}</td>{/each}</tr>{/each}
+          </tbody>
+        </table>
+      </div>
+      {#if m.doc.rows.length > 41}<p class="thinking">Hiện 40 dòng đầu — file Excel có đủ {m.doc.rows.length - 1} dòng.</p>{/if}
+    {/if}
+    {#if m.doc && !m.loading}
+      {#if m.doc.type === "docx" && !m.changes && editing[m.id]}
+        <p class="thinking">Dòng bắt đầu bằng “#” là tên văn bản (in đậm, căn giữa), “##” là đề mục, “- ” là gạch đầu dòng.</p>
+        <textarea class="edit" rows="14" bind:value={edits[m.id]}></textarea>
+      {/if}
+      <div class="doc-actions">
+        <button class="doc-btn primary" onclick={() => saveDoc(m)}>{m.doc.type === "xlsx" ? "💾 Lưu Excel" : "💾 Lưu Word"}</button>
+        {#if m.doc.type === "docx" && !m.changes}
+          <button class="doc-btn" onclick={() => { if (edits[m.id] === undefined) edits[m.id] = m.doc?.text ?? m.text; editing = { ...editing, [m.id]: !editing[m.id] }; }}>✏️ {editing[m.id] ? "Xong" : "Sửa trước khi lưu"}</button>
+          <button class="doc-btn" onclick={() => copyText(m)}>📋 Sao chép</button>
+        {/if}
+      </div>
+      {#if saved[m.id]}
+        <div class="saved">
+          <span>Đã lưu: <span class="mono">{saved[m.id]}</span></span>
+          <button class="doc-btn" onclick={() => openFilePath(saved[m.id])}>Mở file</button>
+          <button class="doc-btn" onclick={() => revealInFileManager(saved[m.id])}>Mở thư mục</button>
+        </div>
+      {/if}
+      {#if saveErr[m.id]}<p class="err">Không lưu được: {saveErr[m.id]}</p>{/if}
+    {/if}
+  {/snippet}
+
   <div class="stream" bind:this={scroller}>
     {#if !hasSources}
       <div class="onboard">
@@ -137,6 +217,15 @@
         <p class="sub">
           {aiOn ? $t("ws.sub.ai") : $t("ws.sub.noai")}
         </p>
+        <div class="kinds" role="radiogroup" aria-label="Không gian này dùng cho">
+          <span class="kinds-lbl">Không gian này dùng cho:</span>
+          {#each WS_KINDS as k (k.id)}
+            <button class="kind" class:on={$activeSessionKind === k.id} role="radio" aria-checked={$activeSessionKind === k.id} title={k.hint} onclick={() => setSessionKind(k.id)}>
+              <span aria-hidden="true">{k.icon}</span> {k.label}
+            </button>
+          {/each}
+        </div>
+        <button class="qa-open" onclick={() => (showQA = true)}>⚡ Việc nhanh: tóm tắt, trích bảng, so sánh, soạn văn bản…</button>
         <div class="examples">
           {#each examples as ex (ex)}
             <button class="ex" onclick={() => useExample(ex)}>{ex}</button>
@@ -151,20 +240,31 @@
           {:else}
             <div class="turn bot">
               {#if m.loading}
-                {#if m.text.startsWith("__overview_progress__")}
+                {#if m.changes}
+                  <p class="answer plain">{m.text}</p>
+                  {@render taskResult(m)}
+                  <p class="thinking">AI đang giải thích các thay đổi…</p>
+                {:else if m.text === "__task__"}
+                  <p class="thinking">Đang xử lý — máy đang đọc tài liệu và viết, có thể mất 1–2 phút…</p>
+                {:else if m.text.startsWith("__overview_progress__")}
                   <p class="thinking">{$t("ws.thinking.reading", { done: m.text.split(":")[1] ?? "0", total: m.text.split(":")[2] ?? "0" })}</p>
                 {:else}
                   <p class="thinking">{m.hits.length ? $t("ws.thinking.synth") : $t("ws.thinking.search")}</p>
                 {/if}
-              {:else if m.ai && m.text && !weakAnswer(m.text)}
+              {:else if m.ai && m.text && !weakAnswer(m.text, m)}
                 <!-- confident AI answer -->
-                <div class="ai-tag">{$t("ws.answerTag")}</div>
-                <p class="answer">{m.text}</p>
+                {#if m.doc?.type === "docx" && !m.changes}
+                  <div class="ai-tag">Bản nháp do AI soạn — đọc lại và điền chỗ […] trước khi dùng</div>
+                  {#if !editing[m.id]}<p class="answer">{plainDraft(edits[m.id] ?? m.text)}</p>{/if}
+                {:else}
+                  <div class="ai-tag">{m.doc || m.changes ? "Kết quả do AI xử lý — kiểm tra lại trước khi dùng" : $t("ws.answerTag")}</div>
+                  <p class="answer">{m.text}</p>
+                {/if}
                 {#if m.hits.length}
                   <div class="src-head">{$t("ws.sources")}</div>
                   {@render sourceList(m.hits, 4)}
                 {/if}
-              {:else if m.ai && weakAnswer(m.text)}
+              {:else if m.ai && weakAnswer(m.text, m)}
                 <!-- AI judged there is no answer in the sources: honor that -->
                 <p class="answer plain">{$t("ws.noAnswer")}</p>
                 {#if m.hits.length}
@@ -183,7 +283,10 @@
                 <p class="lead">{$t("ws.searchLead")}</p>
                 {@render sourceList(m.hits, 5)}
               {/if}
-              {#if !m.loading && m.text && !weakAnswer(m.text)}
+              {#if !m.loading && (m.changes?.length || m.doc)}
+                {@render taskResult(m)}
+              {/if}
+              {#if !m.loading && m.text && !weakAnswer(m.text, m) && !m.doc}
                 <button class="savenote" title={$t("ws.saveNote")} onclick={() => addNote(m.text)}>
                   <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M5 4h11l3 3v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 10h8M8 14h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
                   {$t("ws.saveNote")}
@@ -198,6 +301,9 @@
 
   {#if hasSources}
   <div class="composer">
+    {#if showQA}
+      <QuickActions {aiOn} onClose={() => (showQA = false)} />
+    {/if}
     {#if comparing}
       <div class="cmp">
         <div class="cmp-head">
@@ -231,6 +337,7 @@
       </button>
     </div>
     <div class="composer-actions">
+      <button class="newchat qa-btn" onclick={() => (showQA = !showQA)}>{showQA ? "Đóng việc nhanh" : "⚡ Việc nhanh"}</button>
       {#if aiOn && $sessionDocuments.length >= 2}
         <button class="newchat" onclick={() => (comparing = !comparing)}>{comparing ? $t("ws.compareClose") : $t("ws.compareBtn")}</button>
       {/if}
@@ -251,6 +358,31 @@
     background: var(--bg);
   }
   .stream { flex: 1; min-height: 0; overflow-y: auto; }
+  .kinds { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; margin: 0 0 14px; }
+  .kinds-lbl { width: 100%; font-size: 14px; color: var(--ink-soft); }
+  .kind { min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink-soft); font-size: 14px; }
+  .kind.on { border-color: var(--accent); background: rgba(88, 101, 242, 0.16); color: var(--accent-ink); font-weight: 700; }
+  .qa-open { min-height: 46px; padding: 0 18px; margin: 0 0 18px; border-radius: 14px; border: 1px solid var(--accent); background: rgba(88, 101, 242, 0.12); color: var(--accent-ink); font-size: 15px; font-weight: 700; }
+  .qa-btn { font-weight: 700; color: var(--accent-ink); }
+  .changes summary { cursor: pointer; font-size: 14px; color: var(--ink-soft); padding: 4px 0; }
+  .changes ol { margin: 6px 0 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+  .chg { display: flex; flex-direction: column; gap: 3px; font-size: 14px; line-height: 1.5; }
+  .chg-k { font-weight: 700; font-size: 13px; }
+  .chg.sua .chg-k { color: #e6a23c; }
+  .chg.them .chg-k { color: #3fb27f; }
+  .chg.bo .chg-k { color: #ff7b7b; }
+  .chg-old { color: var(--ink-faint); text-decoration: line-through; text-decoration-color: rgba(255, 123, 123, 0.6); }
+  .chg-new { color: var(--ink); background: rgba(63, 178, 127, 0.1); border-radius: 4px; padding: 0 4px; }
+  .tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .tbl { border-collapse: collapse; font-size: 13.5px; min-width: 100%; }
+  .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; }
+  .tbl th { background: var(--panel); font-weight: 700; }
+  .edit { width: 100%; font: inherit; font-size: 14.5px; line-height: 1.6; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); user-select: text; resize: vertical; }
+  .doc-actions, .saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .saved { font-size: 13.5px; color: var(--ink-soft); }
+  .mono { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; }
+  .doc-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-size: 14px; }
+  .doc-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 
   .hero {
     max-width: 480px;
