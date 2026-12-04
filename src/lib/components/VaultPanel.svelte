@@ -13,6 +13,8 @@
     vaultExtract,
     vaultDelete,
     findSensitiveFiles,
+    findSensitiveContent,
+    onToolProgress,
     pickFilesOf,
     pickFolder,
     revealInFileManager,
@@ -36,6 +38,9 @@
   let trashOriginals = $state(true);
   let sensitive = $state<SensitiveFile[] | null>(null);
   let sensSel = $state<Record<string, boolean>>({});
+  let deep = $state<{ done: number; total: number } | null>(null);
+  let deepNote = $state("");
+  let withOcr = $state(true);
 
   const selectedIds = $derived(Object.keys(sel).filter((k) => sel[k]));
   const sensPaths = $derived(Object.keys(sensSel).filter((k) => sensSel[k]));
@@ -120,6 +125,30 @@
       sensitive.forEach((f) => (pre[f.path] = true));
       sensSel = pre;
     });
+  // Read what is INSIDE files (and photos, with OCR) — finds “Scan_0012.jpg” that is really an ID card.
+  const deepScan = () =>
+    act(async () => {
+      deep = { done: 0, total: 0 };
+      deepNote = "";
+      const un = await onToolProgress((p) => (deep = p)).catch(() => undefined);
+      try {
+        const have = sensitive ?? (await findSensitiveFiles());
+        const r = await findSensitiveContent(withOcr, have.map((f) => f.path));
+        const known = new Set(have.map((f) => f.path));
+        const extra = r.files.filter((f) => !known.has(f.path));
+        sensitive = [...have, ...extra];
+        const pre = { ...sensSel };
+        extra.forEach((f) => (pre[f.path] = true));
+        sensSel = pre;
+        deepNote = extra.length
+          ? `Đọc nội dung tìm thêm ${extra.length} file nhạy cảm.`
+          : "Đọc nội dung không thấy thêm file nhạy cảm nào.";
+        if (!r.complete) deepNote += " Đã dừng sau 3 phút — bấm lại để quét tiếp phần còn lại.";
+      } finally {
+        un?.();
+        deep = null;
+      }
+    });
 </script>
 
 {#if !st}
@@ -175,7 +204,14 @@
   <section class="step">
     <h3>{$t("vault.findTitle")}</h3>
     <p class="lead">{$t("vault.findLead")}</p>
-    <button class="ghost" onclick={scan} disabled={busy}>{$t("vault.find")}</button>
+    <div class="acts">
+      <button class="ghost" onclick={scan} disabled={busy}>{$t("vault.find")}</button>
+      <button class="ghost" onclick={deepScan} disabled={busy}>🔎 Đọc cả nội dung file (chậm hơn)</button>
+    </div>
+    <label class="check"><input type="checkbox" bind:checked={withOcr} disabled={busy} /> Đọc cả chữ trong ảnh chụp (CCCD, sổ đỏ chụp bằng điện thoại…) — chậm hơn nữa</label>
+    <p class="hint">Mọi việc đọc đều diễn ra trên máy này, không gửi đi đâu. Số giấy tờ không bao giờ hiện đầy đủ.</p>
+    {#if deep}<p class="hint" role="status">Đang đọc nội dung… {deep.total ? `${deep.done}/${deep.total} file` : ""}</p>{/if}
+    {#if deepNote}<p class="hint" role="status">{deepNote}</p>{/if}
     {#if sensitive}
       {#if sensitive.length === 0}
         <p class="hint">{$t("vault.findNone")}</p>
@@ -184,8 +220,8 @@
           {#each sensitive as f (f.path)}
             <li>
               <input type="checkbox" aria-label={f.name} checked={!!sensSel[f.path]} onchange={() => (sensSel = { ...sensSel, [f.path]: !sensSel[f.path] })} />
-              <span class="nm" title={f.path}>{f.name}</span>
-              <span class="kind">{f.kind}</span>
+              <span class="nm" title={f.path}>{f.name}{#if f.why}<small class="why">{f.why}</small>{/if}</span>
+              <span class="kind" title={f.why ?? ""}>{f.kind}</span>
               <span class="size">{formatBytes(f.size)}</span>
             </li>
           {/each}
@@ -202,6 +238,7 @@
 <style>
   .step { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 14px; }
   .step h3 { margin: 0; font-size: 17px; }
+  .why { display: block; font-size: 13px; color: var(--ink-faint); margin-top: 2px; }
   .lead { margin: 0; font-size: 15.5px; line-height: 1.55; color: var(--ink-soft); }
   .hint { margin: 0; font-size: 14px; color: var(--ink-faint); }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 15.5px; }

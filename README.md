@@ -1334,3 +1334,17 @@ npm run tauri icon src-tauri/icons/source.png
 > ở hạng 1 89%, top 5 97%, MRR 0,91; yếu nhất là hỏi tiếng Việt về tài liệu tiếng Anh (25% — cần vector) và câu
 > “bao nhiêu phần trăm”. Test chặn nếu top 5 tụt dưới 92%. Bản Full: `eval_search_vector` (từ khoá + vector) và
 > `eval_answers` (AI trả lời đúng ý, biết từ chối, không bịa số) chạy trên máy có mô hình; chưa chạy ở đây.
+
+> **Két sắt đọc nội dung + hoá đơn PDF/ảnh + từ đồng nghĩa.** **Tìm giấy tờ nhạy cảm theo nội dung**
+> (`sensitive.rs`, nút “Đọc cả nội dung file” trong Két sắt): mở PDF, Word, Excel, văn bản và (tuỳ chọn) đọc chữ ảnh
+> bằng OCR của máy để nhận ra căn cước/CMND, hộ chiếu (cả dòng mã P<VNM), thẻ ngân hàng (số 16 chữ số đúng thuật
+> toán Luhn), sao kê, sổ đỏ, khai sinh, bằng lái, phiếu lương, BHXH/BHYT, kết quả khám bệnh, ghi chú mật khẩu. Mỗi
+> loại cần hai dấu hiệu (bài báo chỉ nhắc “căn cước” không bị báo nhầm); lý do hiện bằng tiếng Việt, số giấy tờ chỉ
+> hiện 3 số cuối; tối đa 3 phút mỗi lần quét. **Hoá đơn PDF/ảnh** (`invoice_text.rs`): đọc nhãn song ngữ “Ký hiệu
+> (Serial)”, “Số (No.)”, “Ngày … tháng … năm …”, “Đơn vị bán hàng”, “Mã số thuế” (cả số bị OCR tách rời), “Cộng
+> tiền hàng”, “Tiền thuế GTGT”, “Tổng tiền thanh toán”; chỉ có PDF/ảnh (không có XML cùng tên) mới đọc theo cách
+> này; cột “Ghi chú” trong Excel nhắc đối chiếu và báo khi tiền hàng + thuế ≠ tổng. Bật AI thì AI điền chỗ thiếu,
+> giá trị nào không có trong văn bản bị bỏ. **Từ đồng nghĩa khi tìm** (`rerank.rs`): “đuổi việc” ↔ “sa thải”, “cưới
+> vợ” ↔ “kết hôn”, CCCD, BHXH, MST, VAT ↔ GTGT, “quý 3” ↔ “quý III”, “phần trăm” ↔ “%”… Đo lại: đúng đoạn hạng 1
+> 89→90%, top 3 93→94%, top 5 giữ 97%; câu “bao nhiêu phần trăm” vẫn chưa lên đầu. Verify: 75 test Rust đạt (PDF hoá đơn
+> thật tạo bằng LibreOffice, AI giả lập), svelte-check, Playwright (Két sắt đọc nội dung).

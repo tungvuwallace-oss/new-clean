@@ -1069,7 +1069,7 @@ export async function onTransferEvent(cb: (e: TransferEvent) => void): Promise<U
 
 export interface VaultStatus { dir: string; exists: boolean; unlocked: boolean }
 export interface VaultEntry { id: string; name: string; size: number; mtime: number; added: number }
-export interface SensitiveFile { path: string; name: string; size: number; kind: string }
+export interface SensitiveFile { path: string; name: string; size: number; kind: string; /** Why it was flagged (never the full ID number). */ why?: string }
 
 let devVault: VaultEntry[] = [];
 let devUnlocked = false;
@@ -1095,17 +1095,23 @@ export const findSensitiveFiles = () =>
     { path: "/Users/mac/Downloads/CCCD_mat_truoc.jpg", name: "CCCD_mat_truoc.jpg", size: 1_200_000, kind: "Căn cước" },
     { path: "/Users/mac/Desktop/Sao ke VCB thang 10.pdf", name: "Sao ke VCB thang 10.pdf", size: 340_000, kind: "Sao kê ngân hàng" },
   ]);
+/** Deeper scan by CONTENT (text of PDF/Word, OCR of photos when `ocr`). */
+export const findSensitiveContent = (ocr: boolean, skip: string[]) =>
+  tool<{ files: SensitiveFile[]; complete: boolean }>("find_sensitive_content", { ocr, skip }, () => ({
+    files: [{ path: "/Users/mac/Documents/Scan_0012.jpg", name: "Scan_0012.jpg", size: 900_000, kind: "Căn cước", why: "Có chữ “can cuoc cong dan” và số giấy tờ (12 chữ số, đuôi …234)" }],
+    complete: true,
+  }));
 
 /** E-invoices → organised copies + Excel. Mapped onto ToolResult for the Tools UI. */
-export async function toolInvoices(paths: string[]): Promise<ToolResult & { duplicates: number; total_text: string }> {
+export async function toolInvoices(paths: string[], model = ""): Promise<ToolResult & { duplicates: number; total_text: string; from_text: number }> {
   const r = await tool<{
-    count: number; duplicates: number; total: number; total_text: string;
+    count: number; duplicates: number; total: number; total_text: string; from_text: number;
     out_dir: string; excel: string; skipped: { path: string; reason: string }[];
-  }>("tool_invoices", { paths }, () => ({
-    count: 12, duplicates: 1, total: 48_350_000, total_text: "48.350.000",
+  }>("tool_invoices", { paths, model: model || null }, () => ({
+    count: 12, duplicates: 1, total: 48_350_000, total_text: "48.350.000", from_text: 3,
     out_dir: "/Users/mac/Downloads/Hoa don (da sap xep)", excel: "/Users/mac/Downloads/Hoa don (da sap xep)/Tong hop hoa don.xlsx", skipped: [],
   }));
-  return { outputs: [r.excel, r.out_dir], skipped: r.skipped, bytes_in: 0, bytes_out: 0, count: r.count, duplicates: r.duplicates, total_text: r.total_text };
+  return { outputs: [r.excel, r.out_dir], skipped: r.skipped, bytes_in: 0, bytes_out: 0, count: r.count, duplicates: r.duplicates, total_text: r.total_text, from_text: r.from_text };
 }
 
 /** Quick file search (names, whole home folder; the index builds in the background). */

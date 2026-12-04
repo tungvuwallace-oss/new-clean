@@ -36,6 +36,9 @@ pub struct Invoice {
     pub currency: String, // DVTTe
     pub cqt_code: String, // MCCQT
     pub source: String,
+    /// Read from PDF/photo text (not XML): what to double-check.
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Parse one invoice XML. Err = not a recognisable e-invoice.
@@ -150,28 +153,55 @@ pub struct InvoiceReport {
     pub skipped: Vec<Skipped>,
 }
 
-/// All `.xml` files under the inputs (files or folders, recursive, capped).
+const PICTURE: &[&str] = &["pdf", "jpg", "jpeg", "png", "heic", "heif", "webp"];
+
+/// `.xml` invoices under the inputs (files or folders, recursive, capped), then
+/// PDFs / photos that have no XML twin (same name) — read from their text.
 fn collect_xml(inputs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+    let mut all = Vec::new();
     for p in inputs {
         if p.is_dir() {
-            for f in crate::cleaner::scan(&p.to_string_lossy(), 20_000).files {
-                if f.name.to_lowercase().ends_with(".xml") {
-                    out.push(PathBuf::from(f.path));
-                }
-            }
-        } else if ext_lower(p) == "xml" {
-            out.push(p.clone());
+            all.extend(crate::cleaner::scan(&p.to_string_lossy(), 20_000).files.into_iter().map(|f| PathBuf::from(f.path)));
+        } else {
+            all.push(p.clone());
         }
     }
+    let xml: Vec<PathBuf> = all.iter().filter(|p| ext_lower(p) == "xml").cloned().collect();
+    let twins: HashSet<PathBuf> = xml.iter().map(|p| parent_of(p).join(stem_of(p))).collect();
+    let mut out = xml;
+    out.extend(all.into_iter().filter(|p| PICTURE.contains(&ext_lower(p).as_str()) && !twins.contains(&parent_of(p).join(stem_of(p)))));
     out
+}
+
+/// Optional AI helper for PDF/photo invoices (Full): text → fields.
+pub type AiFill<'a> = Option<&'a (dyn Fn(&str) -> Option<Invoice> + Sync)>;
+
+fn read_picture(f: &Path, ai: AiFill) -> Result<Invoice, String> {
+    let ex = crate::extract::extract_text(&f.to_string_lossy());
+    if !ex.ok {
+        return Err(ex.error.unwrap_or_else(|| "Không đọc được chữ".into()));
+    }
+    let text: String = ex.blocks.iter().take(6).map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+    let mut inv = crate::invoice_text::parse_invoice_text(&text);
+    if let (Some(fill), Ok(i)) = (ai, inv.as_mut()) {
+        if i.number.is_empty() || i.date.is_empty() || i.seller_tax.is_empty() || i.before_tax == 0.0 {
+            if let Some(a) = fill(&text) {
+                crate::invoice_text::fill_from_ai(i, &a, &text);
+            }
+        }
+    }
+    inv
 }
 
 /// Parse, file and summarise invoices into a new folder next to the first input.
 pub fn organize(inputs: &[PathBuf], on_progress: Progress) -> Result<InvoiceReport, String> {
+    organize_with(inputs, on_progress, None)
+}
+
+pub fn organize_with(inputs: &[PathBuf], on_progress: Progress, ai: AiFill) -> Result<InvoiceReport, String> {
     let files = collect_xml(inputs);
     if files.is_empty() {
-        return Err("Không thấy file .xml hoá đơn nào".into());
+        return Err("Không thấy hoá đơn nào (file .xml, PDF hoặc ảnh)".into());
     }
     let base = if inputs[0].is_dir() { inputs[0].clone() } else { parent_of(&inputs[0]) };
     let out_dir = unique_path(&base, "Hoa don (da sap xep)", "");
@@ -180,10 +210,15 @@ pub fn organize(inputs: &[PathBuf], on_progress: Progress) -> Result<InvoiceRepo
     let total = files.len();
     for (i, f) in files.iter().enumerate() {
         on_progress(i, total);
-        let parsed = fs::read(f)
-            .map_err(|e| e.to_string())
-            .and_then(|b| String::from_utf8(b).map_err(|_| "Không đọc được (mã hoá ký tự lạ)".to_string()))
-            .and_then(|s| parse_invoice(s.trim_start_matches('\u{feff}')));
+        let is_xml = ext_lower(f) == "xml";
+        let parsed = if is_xml {
+            fs::read(f)
+                .map_err(|e| e.to_string())
+                .and_then(|b| String::from_utf8(b).map_err(|_| "Không đọc được (mã hoá ký tự lạ)".to_string()))
+                .and_then(|s| parse_invoice(s.trim_start_matches('\u{feff}')))
+        } else {
+            read_picture(f, ai)
+        };
         let mut inv = match parsed {
             Ok(v) => v,
             Err(e) => {
@@ -209,10 +244,11 @@ pub fn organize(inputs: &[PathBuf], on_progress: Progress) -> Result<InvoiceRepo
             vn_money(inv.total),
             if inv.currency == "VND" { "d".to_string() } else { format!(" {}", inv.currency) }
         );
-        let xml_out = unique_path(&dir, &stem, "xml");
-        fs::copy(f, &xml_out).map_err(|e| e.to_string())?;
+        let copy_out = unique_path(&dir, &stem, &ext_lower(f));
+        fs::copy(f, &copy_out).map_err(|e| e.to_string())?;
         // The PDF copy usually sits next to the XML with the same name.
-        for ext in ["pdf", "PDF"] {
+        let twins: &[&str] = if is_xml { &["pdf", "PDF"] } else { &[] };
+        for ext in twins {
             let pdf = parent_of(f).join(format!("{}.{ext}", stem_of(f)));
             if pdf.is_file() {
                 let pdf_out = unique_path(&dir, &stem, "pdf");
@@ -225,7 +261,7 @@ pub fn organize(inputs: &[PathBuf], on_progress: Progress) -> Result<InvoiceRepo
     on_progress(total, total);
     if rep.invoices.is_empty() {
         let _ = fs::remove_dir_all(&out_dir);
-        return Err("Không file nào là hoá đơn điện tử hợp lệ".into());
+        return Err("Không file nào đọc ra được hoá đơn".into());
     }
     rep.invoices.sort_by(|a, b| a.date.cmp(&b.date).then(a.seller.cmp(&b.seller)));
     let xlsx = out_dir.join("Tong hop hoa don.xlsx");
@@ -268,10 +304,10 @@ enum Cell {
 pub fn write_xlsx(path: &Path, rows: &[Invoice]) -> Result<(), String> {
     let headers = [
         "Ngày lập", "Ký hiệu mẫu", "Ký hiệu HĐ", "Số HĐ", "Người bán", "MST người bán", "Người mua", "MST người mua",
-        "Tiền trước thuế", "Tiền thuế", "Tổng thanh toán", "Tiền tệ", "Mã CQT", "File gốc",
+        "Tiền trước thuế", "Tiền thuế", "Tổng thanh toán", "Tiền tệ", "Mã CQT", "File gốc", "Ghi chú",
     ];
     let mut sheet = String::from(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="4" width="11" customWidth="1"/><col min="5" max="5" width="36" customWidth="1"/><col min="6" max="6" width="15" customWidth="1"/><col min="7" max="7" width="30" customWidth="1"/><col min="8" max="8" width="15" customWidth="1"/><col min="9" max="11" width="17" customWidth="1"/><col min="12" max="13" width="10" customWidth="1"/><col min="14" max="14" width="60" customWidth="1"/></cols><sheetData>"#,
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="12" customWidth="1"/><col min="2" max="4" width="11" customWidth="1"/><col min="5" max="5" width="36" customWidth="1"/><col min="6" max="6" width="15" customWidth="1"/><col min="7" max="7" width="30" customWidth="1"/><col min="8" max="8" width="15" customWidth="1"/><col min="9" max="11" width="17" customWidth="1"/><col min="12" max="13" width="10" customWidth="1"/><col min="14" max="14" width="60" customWidth="1"/><col min="15" max="15" width="48" customWidth="1"/></cols><sheetData>"#,
     );
     let mut push_row = |r: usize, cells: Vec<Cell>, style_text: u8, style_num: u8| {
         sheet.push_str(&format!("<row r=\"{r}\">"));
@@ -293,7 +329,7 @@ pub fn write_xlsx(path: &Path, rows: &[Invoice]) -> Result<(), String> {
                 Cell::S(v.date.clone()), Cell::S(v.form.clone()), Cell::S(v.series.clone()), Cell::S(v.number.clone()),
                 Cell::S(v.seller.clone()), Cell::S(v.seller_tax.clone()), Cell::S(v.buyer.clone()), Cell::S(v.buyer_tax.clone()),
                 Cell::N(v.before_tax), Cell::N(v.tax), Cell::N(v.total), Cell::S(v.currency.clone()), Cell::S(v.cqt_code.clone()),
-                Cell::S(v.source.clone()),
+                Cell::S(v.source.clone()), Cell::S(v.note.clone()),
             ],
             0,
             2,
@@ -307,13 +343,13 @@ pub fn write_xlsx(path: &Path, rows: &[Invoice]) -> Result<(), String> {
         totals.push(Cell::F(format!("SUM({c}2:{c}{last})")));
     }
     push_row(tr, totals, 1, 3);
-    sheet.push_str(&format!("</sheetData><autoFilter ref=\"A1:N{last}\"/></worksheet>"));
+    sheet.push_str(&format!("</sheetData><autoFilter ref=\"A1:O{last}\"/></worksheet>"));
 
     let styles = r##"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0"/></numFmts><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8EEFB"/></patternFill></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf fontId="1" fillId="2" applyFont="1" applyFill="1"/><xf numFmtId="164" applyNumberFormat="1"/><xf numFmtId="164" fontId="1" fillId="2" applyNumberFormat="1" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"##;
     let parts: [(&str, String); 6] = [
         ("[Content_Types].xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>"#.into()),
         ("_rels/.rels", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into()),
-        ("xl/workbook.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Hoa don" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Hoa don'!$A$1:$N$1</definedName></definedNames></workbook>"#.into()),
+        ("xl/workbook.xml", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Hoa don" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">'Hoa don'!$A$1:$O$1</definedName></definedNames></workbook>"#.into()),
         ("xl/_rels/workbook.xml.rels", r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#.into()),
         ("xl/styles.xml", styles.into()),
         ("xl/worksheets/sheet1.xml", sheet),

@@ -52,6 +52,61 @@ fn tokens(folded: &str) -> Vec<String> {
         .collect()
 }
 
+/// Everyday words and short forms → how documents write them (folded).
+/// Kept general (office, money, papers, school) — not tuned to one file.
+const SYNONYMS: &[(&str, &[&str])] = &[
+    ("duoi viec", &["sa thai", "cham dut hop dong"]),
+    ("nghi khong phep", &["tu y bo viec", "tu y nghi", "nghi khong ly do"]),
+    ("cho nghi viec", &["sa thai", "cham dut hop dong"]),
+    ("bi duoi", &["sa thai"]),
+    ("cuoi vo", &["ket hon"]),
+    ("cuoi chong", &["ket hon"]),
+    ("lay vo", &["ket hon"]),
+    ("lay chong", &["ket hon"]),
+    ("dam cuoi", &["ket hon"]),
+    ("laptop", &["may tinh xach tay"]),
+    ("vat", &["gtgt", "gia tri gia tang"]),
+    ("gtgt", &["vat"]),
+    ("luong thang 13", &["luong thu 13"]),
+    ("tien com", &["tien an"]),
+    ("com trua", &["an trua"]),
+    ("tien coc", &["dat coc"]),
+    ("doi no", &["thu hoi cong no", "cong no"]),
+    ("no qua han", &["cong no qua han"]),
+    ("gen z", &["the he z"]),
+    ("so dien", &["kwh", "dien nang tieu thu"]),
+    ("cccd", &["can cuoc cong dan", "can cuoc"]),
+    ("cmnd", &["chung minh nhan dan"]),
+    ("bhxh", &["bao hiem xa hoi"]),
+    ("bhyt", &["bao hiem y te"]),
+    ("mst", &["ma so thue"]),
+    ("stk", &["so tai khoan"]),
+    ("sdt", &["so dien thoai"]),
+    ("hd", &["hop dong", "hoa don"]),
+    ("hdld", &["hop dong lao dong"]),
+    ("tphcm", &["ho chi minh", "tp hcm"]),
+    ("sai gon", &["ho chi minh", "tp hcm"]),
+    ("ha noi", &["hn"]),
+    ("lam ngoai gio", &["lam them gio"]),
+    ("tang ca", &["lam them gio"]),
+    ("nghi le", &["ngay le"]),
+    ("het han", &["thoi han", "hieu luc"]),
+    ("di tre", &["di muon"]),
+    ("quy 1", &["quy i"]),
+    ("quy 2", &["quy ii"]),
+    ("quy 3", &["quy iii"]),
+    ("quy 4", &["quy iv"]),
+    ("chu nha", &["ben cho thue", "ben a"]),
+    ("nguoi thue", &["ben thue", "ben b"]),
+    ("bac si", &["bs"]),
+    ("dien thoai", &["dt"]),
+];
+
+/// The query asks for a percentage ("bao nhiêu phần trăm", "%").
+fn wants_percent(folded_q: &str) -> bool {
+    folded_q.contains("phan tram") || folded_q.contains('%')
+}
+
 pub struct Query {
     terms: Vec<String>,
     pairs: Vec<(String, String)>,
@@ -59,6 +114,9 @@ pub struct Query {
     phrase: String,
     /// Accented, lower-case syllables the user typed (for the exact-accent bonus).
     accented: Vec<String>,
+    /// (query terms a synonym stands for, how documents may write it).
+    syn: Vec<(Vec<String>, Vec<String>)>,
+    percent: bool,
 }
 
 impl Query {
@@ -80,7 +138,21 @@ impl Query {
         let accented = chosen.iter().filter(|w| !w.is_ascii()).map(|w| w.to_string()).collect();
         let pairs = terms.windows(2).map(|w| (w[0].clone(), w[1].clone())).collect();
         let numbers = terms.iter().filter(|t| t.chars().any(|c| c.is_ascii_digit())).cloned().collect();
-        Query { phrase: terms.join(" "), terms, pairs, numbers, accented }
+        let all = format!(" {} ", tokens(&fold(q)).join(" "));
+        let syn = SYNONYMS
+            .iter()
+            .filter(|(k, _)| all.contains(&format!(" {k} ")))
+            .map(|(k, alts)| {
+                let ks: Vec<String> = k.split(' ').map(String::from).filter(|w| terms.contains(w)).collect();
+                (ks, alts.iter().map(|a| a.to_string()).collect())
+            })
+            .collect();
+        Query { phrase: terms.join(" "), terms, pairs, numbers, accented, syn, percent: wants_percent(&fold(q)) }
+    }
+
+    /// Extra FTS phrases for synonyms ("sa thai" for "đuổi việc").
+    pub fn synonym_phrases(&self) -> Vec<String> {
+        self.syn.iter().flat_map(|(_, a)| a.iter().cloned()).collect()
     }
 
     /// 0..=1 — how well a passage answers the query by its words alone.
@@ -92,13 +164,29 @@ impl Query {
         let toks = tokens(&folded);
         let set: HashSet<&str> = toks.iter().map(String::as_str).collect();
         let adj: HashSet<(&str, &str)> = toks.windows(2).map(|w| (w[0].as_str(), w[1].as_str())).collect();
-        let uni = self.terms.iter().filter(|t| set.contains(t.as_str())).count() as f64 / self.terms.len() as f64;
+        let joined = format!(" {} ", toks.join(" "));
+        // A synonym found in the passage counts for the query words it stands for.
+        let mut covered: HashSet<&str> = HashSet::new();
+        // "phần trăm" is written "%" in documents.
+        if self.percent && text.contains('%') {
+            covered.extend(["phan", "tram"]);
+        }
+        for (ks, alts) in &self.syn {
+            if alts.iter().any(|a| joined.contains(&format!(" {a} "))) {
+                covered.extend(ks.iter().map(String::as_str));
+            }
+        }
+        let uni = self.terms.iter().filter(|t| set.contains(t.as_str()) || covered.contains(t.as_str())).count() as f64 / self.terms.len() as f64;
+        // A covered synonym also stands in for the word pairs it replaces.
         let bi = if self.pairs.is_empty() {
             uni
         } else {
-            self.pairs.iter().filter(|(a, b)| adj.contains(&(a.as_str(), b.as_str()))).count() as f64 / self.pairs.len() as f64
+            self.pairs
+                .iter()
+                .filter(|(a, b)| adj.contains(&(a.as_str(), b.as_str())) || (covered.contains(a.as_str()) && covered.contains(b.as_str())))
+                .count() as f64
+                / self.pairs.len() as f64
         };
-        let joined = format!(" {} ", toks.join(" "));
         let phrase = if self.terms.len() >= 2 && joined.contains(&format!(" {} ", self.phrase)) { 1.0 } else { 0.0 };
         let nums = if self.numbers.is_empty() {
             1.0
@@ -113,6 +201,7 @@ impl Query {
             self.accented.iter().filter(|w| words.contains(w.as_str())).count() as f64 / self.accented.len() as f64
         };
         let s = 0.35 * uni + 0.30 * bi + 0.15 * phrase + 0.12 * nums + 0.08 * accent;
+
         // A passage missing a number the user asked for is rarely the answer.
         if !self.numbers.is_empty() && nums == 0.0 { s * 0.6 } else { s }
     }
@@ -159,12 +248,37 @@ pub fn fts_query(q: &str) -> String {
             parts.push(p);
         }
     }
+    for a in query.synonym_phrases() {
+        let p = format!("\"{a}\"");
+        if !parts.contains(&p) {
+            parts.push(p);
+        }
+    }
     parts.join(" OR ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn everyday_words_and_percent_find_formal_wording() {
+        let q = "Nghỉ không phép bao nhiêu ngày thì bị đuổi việc?";
+        let formal = "Tự ý bỏ việc 5 ngày cộng dồn trong 30 ngày thì bị xử lý kỷ luật sa thải.";
+        let other = "Nghỉ phép năm 12 ngày; xin nghỉ phép trước 3 ngày.";
+        assert_eq!(rerank(q, &[(1.0, other), (0.9, formal)])[0].0, 1);
+        assert!(fts_query(q).contains("\"sa thai\""), "{}", fts_query(q));
+        let q = "Từ năm thứ hai giá thuê được tăng tối đa bao nhiêu phần trăm?";
+        let pct = "Giá thuê giữ nguyên 12 tháng đầu; từ tháng thứ 13 có thể tăng nhưng không quá 5%.";
+        let no = "Giá thuê là 8.000.000 đồng/tháng, thanh toán 3 tháng một lần.";
+        assert_eq!(rerank(q, &[(1.0, no), (0.9, pct)])[0].0, 1);
+        // Short forms: CCCD, MST.
+        assert!(Query::new("số cccd").score("Số căn cước công dân: 0792…") > Query::new("số cccd").score("Số điện thoại: 0903…"));
+        assert!(fts_query("mst cong ty").contains("\"ma so thue\""));
+        // Keys match whole words only: "hdld" is not "hd".
+        assert_eq!(Query::new("mẫu hdld").synonym_phrases(), vec!["hop dong lao dong".to_string()]);
+        assert!(Query::new("cây tre xanh").synonym_phrases().is_empty());
+    }
 
     #[test]
     fn whole_words_beat_shared_syllables() {

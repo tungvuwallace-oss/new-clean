@@ -415,6 +415,9 @@ pub struct SensitiveFile {
     pub name: String,
     pub size: u64,
     pub kind: String,
+    /// Why it was flagged (never the full ID number).
+    #[serde(default)]
+    pub why: String,
 }
 
 pub(crate) fn plain(s: &str) -> String {
@@ -449,12 +452,60 @@ pub fn find_sensitive(roots: &[PathBuf]) -> Vec<SensitiveFile> {
             }
             let n = format!(" {} ", plain(&f.name));
             // Short keys must be whole words; longer ones may start a word.
-            if let Some((_, kind)) = SENSITIVE.iter().find(|(k, _)| n.contains(&format!(" {k} ")) || (k.len() > 4 && n.contains(&format!(" {k}")))) {
-                out.push(SensitiveFile { path: f.path, name: f.name, size: f.size, kind: kind.to_string() });
+            if let Some((k, kind)) = SENSITIVE.iter().find(|(k, _)| n.contains(&format!(" {k} ")) || (k.len() > 4 && n.contains(&format!(" {k}")))) {
+                out.push(SensitiveFile { path: f.path, name: f.name, size: f.size, kind: kind.to_string(), why: format!("Tên file có chữ “{k}”") });
             }
         }
     }
     out
+}
+
+/// Content scan: read the text of files (PDF, Word, Excel, text; images and
+/// scanned PDFs too when `ocr`) and flag ID papers, statements… by what they
+/// SAY. Skips `skip` (already found by name). Stops at `deadline`; the bool is
+/// false when it ran out of time.
+pub fn find_sensitive_content(
+    roots: &[PathBuf],
+    skip: &std::collections::HashSet<String>,
+    ocr: bool,
+    deadline: std::time::Instant,
+    on_progress: &dyn Fn(usize, usize),
+) -> (Vec<SensitiveFile>, bool) {
+    let text_exts = ["pdf", "doc", "docx", "xls", "xlsx", "txt", "md", "csv"];
+    let img_exts = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
+    let mut files = Vec::new();
+    for r in roots {
+        for f in crate::cleaner::scan(&r.to_string_lossy(), 20_000).files {
+            let e = Path::new(&f.name).extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let ok = text_exts.contains(&e.as_str()) || (ocr && img_exts.contains(&e.as_str()));
+            if ok && f.size > 0 && f.size <= 25 * 1024 * 1024 && !skip.contains(&f.path) {
+                files.push(f);
+            }
+        }
+    }
+    files.truncate(3000);
+    let total = files.len();
+    let mut out = Vec::new();
+    for (i, f) in files.into_iter().enumerate() {
+        if std::time::Instant::now() > deadline {
+            return (out, false);
+        }
+        on_progress(i, total);
+        let ex = if ocr { crate::extract::extract_text(&f.path) } else { crate::extract::extract_text_fast(&f.path) };
+        let mut text = String::new();
+        for b in &ex.blocks {
+            text.push_str(&b.text);
+            text.push('\n');
+            if text.len() > 12_000 {
+                break;
+            }
+        }
+        if let Some(h) = crate::sensitive::detect(&text) {
+            out.push(SensitiveFile { path: f.path, name: f.name, size: f.size, kind: h.kind.to_string(), why: h.why });
+        }
+    }
+    on_progress(total, total);
+    (out, true)
 }
 
 // ---------------------------------------------------------------------------
@@ -541,6 +592,16 @@ mod tests {
         let mut kinds: Vec<String> = found.iter().map(|f| f.kind.clone()).collect();
         kinds.sort();
         assert_eq!(kinds, vec!["Căn cước", "Hộ chiếu", "Hộ chiếu", "Hợp đồng", "Sao kê ngân hàng"], "{found:?}");
+        // Content scan finds a statement saved under a harmless name.
+        fs::write(d.join("tai lieu thang 10.txt"), "SAO KÊ TÀI KHOẢN\nSố tài khoản: 0071001234567\nSố dư: 15.230.000 đ").unwrap();
+        fs::write(d.join("ghi chu.txt"), "Mua sữa, trứng, rau").unwrap();
+        let skip: std::collections::HashSet<String> = found.iter().map(|f| f.path.clone()).collect();
+        let far = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let (c, done) = find_sensitive_content(&[d.clone()], &skip, false, far, &|_, _| {});
+        assert!(done);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].kind, "Sao kê ngân hàng");
+        assert!(c[0].why.contains("…567"));
         fs::remove_dir_all(&d).unwrap();
     }
 }

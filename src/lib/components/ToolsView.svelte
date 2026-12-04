@@ -29,6 +29,8 @@
   import { formatBytes } from "../format";
   import { t, tr } from "../i18n";
   import { recordActivity } from "../stores/activity";
+  import { aiActive, aiModel } from "../stores/settings";
+  import { get } from "svelte/store";
   import { toolRequest } from "../stores/ui";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import TransferPanel from "./TransferPanel.svelte";
@@ -145,7 +147,7 @@
     mode === "unzip" ? ARCHIVE
     : mode === "img2pdf" || mode === "shrink" ? IMG
     : mode === "dossier" || mode === "watermark" ? IMG_PDF
-    : mode === "invoice" ? [{ name: "Hoá đơn XML", extensions: ["xml"] }]
+    : mode === "invoice" ? [{ name: "Hoá đơn (XML, PDF, ảnh)", extensions: ["xml", "pdf", "jpg", "jpeg", "png", "heic", "webp"] }]
     : mode === "office" ? OFFICE
     : mode === "zip" ? undefined
     : PDF,
@@ -253,7 +255,7 @@
           : mode === "office" ? await toolOfficeToPdf(files)
           : mode === "pdfsmall" ? (pdfTarget > 0 ? await toolCompressTarget(files, pdfTarget) : await toolPdfCompress(files, pdfLevel))
           : mode === "watermark" ? await toolWatermark(files, { text: wmFinal, color: wmColor })
-          : mode === "invoice" ? await toolInvoices(files)
+          : mode === "invoice" ? await toolInvoices(files, aiActive() ? get(aiModel) : "")
           : mode === "dossier"
             ? await toolDossier(files, {
                 enhance: dosEnhance,
@@ -282,8 +284,11 @@
     if (!result) return "";
     const p = { n: result.count, in: formatBytes(result.bytes_in), out: formatBytes(result.bytes_out) };
     if (mode === "invoice") {
-      const r = result as ToolResult & { duplicates?: number; total_text?: string };
-      return tr("tools.res_invoice", { n: r.count, dup: r.duplicates ?? 0, total: r.total_text ?? "0" });
+      const r = result as ToolResult & { duplicates?: number; total_text?: string; from_text?: number };
+      const base = tr("tools.res_invoice", { n: r.count, dup: r.duplicates ?? 0, total: r.total_text ?? "0" });
+      return r.from_text
+        ? `${base} ${r.from_text} hoá đơn đọc từ PDF/ảnh — xem cột “Ghi chú” trong Excel và đối chiếu lại số tiền.`
+        : base;
     }
     if (mode === "pdfsmall" && pdfTarget > 0) return tr("tools.res_target", { ...p, target: sizeLabel(pdfTarget) });
     return tr("tools.res_" + mode, p);

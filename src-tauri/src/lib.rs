@@ -14,6 +14,8 @@ mod workdocs;
 mod research;
 mod rerank;
 mod cloud;
+mod sensitive;
+mod invoice_text;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -1105,10 +1107,36 @@ fn find_sensitive_files(app: tauri::AppHandle) -> Vec<vault::SensitiveFile> {
         .collect()
 }
 
+/// Deeper scan: read the CONTENT of files in Desktop / Documents / Downloads
+/// (OCR for photos when `ocr`) to find ID papers, statements… with harmless
+/// names. Capped at 3 minutes; `complete` = false when time ran out.
+#[tauri::command(async)]
+fn find_sensitive_content(app: tauri::AppHandle, ocr: bool, skip: Vec<String>) -> serde_json::Value {
+    let mut roots = Vec::new();
+    for d in [app.path().desktop_dir(), app.path().document_dir(), app.path().download_dir()].into_iter().flatten() {
+        if d.is_dir() {
+            roots.push(d);
+        }
+    }
+    let vault_root = vault_dir(&app, None).ok();
+    let skip: std::collections::HashSet<String> = skip.into_iter().collect();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(180);
+    let (files, complete) = vault::find_sensitive_content(&roots, &skip, ocr, deadline, &tool_progress(&app));
+    let files: Vec<_> = files
+        .into_iter()
+        .filter(|f| vault_root.as_ref().map(|v| !Path::new(&f.path).starts_with(v)).unwrap_or(true))
+        .collect();
+    serde_json::json!({ "files": files, "complete": complete })
+}
+
 /// E-invoices: parse XML, copy into month/seller folders, write Excel summary.
 #[tauri::command(async)]
-fn tool_invoices(paths: Vec<String>, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    let rep = invoice::organize(&to_paths(&paths), &tool_progress(&app))?;
+fn tool_invoices(paths: Vec<String>, model: Option<String>, app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    // Full: the local model fills gaps the rules could not read (PDF/photo only).
+    let model = model.filter(|m| !m.is_empty() && llm::status().running);
+    let fill = move |text: &str| model.as_deref().and_then(|m| llm::invoice_fields(text, m).ok());
+    let rep = invoice::organize_with(&to_paths(&paths), &tool_progress(&app), Some(&fill))?;
+    let from_text = rep.invoices.iter().filter(|i| !i.note.is_empty()).count();
     let total: f64 = rep.invoices.iter().map(|i| i.total).sum();
     Ok(serde_json::json!({
         "count": rep.invoices.len(),
@@ -1119,6 +1147,7 @@ fn tool_invoices(paths: Vec<String>, app: tauri::AppHandle) -> Result<serde_json
         "out_dir": rep.out_dir,
         "excel": rep.excel,
         "skipped": rep.skipped,
+        "from_text": from_text,
     }))
 }
 
@@ -3850,6 +3879,7 @@ pub fn run() {
             vault_extract,
             vault_delete,
             find_sensitive_files,
+            find_sensitive_content,
             tool_invoices,
             ai_parse_command,
             quick_search,

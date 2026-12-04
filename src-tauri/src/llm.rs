@@ -746,6 +746,49 @@ pub fn meta_from_json(v: &serde_json::Value, text: &str) -> crate::research::Pap
     m
 }
 
+/// Invoice fields from PDF/photo text (Full). The caller keeps only values that
+/// are really in the text (`invoice_text::fill_from_ai`).
+pub fn invoice_fields(text: &str, model: &str) -> Result<crate::invoice::Invoice, String> {
+    invoice_fields_at(BASE, text, model)
+}
+
+pub(crate) fn invoice_fields_at(base: &str, text: &str, model: &str) -> Result<crate::invoice::Invoice, String> {
+    let head: String = text.chars().take(5000).collect();
+    let prompt = format!(
+        "Đây là chữ đọc được từ một hoá đơn Việt Nam. Lấy các thông tin sau.
+Trả về DUY NHẤT JSON: {{\"series\": <ký hiệu hoá đơn>, \"number\": <số hoá đơn>, \"date\": <ngày lập dạng YYYY-MM-DD>, \"seller\": <tên đơn vị bán>, \"seller_tax\": <mã số thuế người bán>, \"buyer\": <tên người/đơn vị mua>, \"buyer_tax\": <mã số thuế người mua>, \"before_tax\": <cộng tiền hàng, số>, \"tax\": <tiền thuế GTGT, số>, \"total\": <tổng tiền thanh toán, số>}}
+Quy tắc: chép đúng như trong văn bản; số tiền viết thành số nguyên không dấu chấm (3780000); không thấy thì để \"\" hoặc 0 — tuyệt đối không đoán.
+
+VĂN BẢN:
+{head}"
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.0)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    let s = |k: &str| match &v[k] {
+        serde_json::Value::String(x) => x.trim().to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+    let n = |k: &str| match &v[k] {
+        serde_json::Value::Number(x) => x.as_f64().unwrap_or(0.0),
+        serde_json::Value::String(x) => x.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0.0),
+        _ => 0.0,
+    };
+    Ok(crate::invoice::Invoice {
+        series: s("series"),
+        number: s("number"),
+        date: s("date"),
+        seller: s("seller"),
+        seller_tax: s("seller_tax"),
+        buyer: s("buyer"),
+        buyer_tax: s("buyer_tax"),
+        before_tax: n("before_tax"),
+        tax: n("tax"),
+        total: n("total"),
+        ..Default::default()
+    })
+}
+
 pub fn paper_meta(text: &str, model: &str) -> Result<crate::research::PaperMeta, String> {
     paper_meta_at(BASE, text, model)
 }
