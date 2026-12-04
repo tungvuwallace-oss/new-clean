@@ -90,7 +90,7 @@ export function historyText(turns: { role: string; text: string }[], max = 4, cl
 export function noTextReason(d: DocText, ocrReady: boolean): string {
   if (d.kind === "image") {
     return ocrReady
-      ? `“${d.name}”: không đọc được chữ nào trong ảnh. Ảnh có thể không có chữ (ảnh chụp, sơ đồ) — bản hiện tại chỉ hiểu ảnh qua chữ trong ảnh.`
+      ? `“${d.name}”: không đọc được chữ nào trong ảnh. Ảnh có thể không có chữ (ảnh chụp, sơ đồ) hoặc chữ viết tay — tải “mô hình đọc ảnh” trong Cài đặt → AI để AI đọc cả loại ảnh này.`
       : `“${d.name}”: máy này chưa có bộ đọc chữ trong ảnh (OCR). Bản macOS và Windows đọc được sẵn; trên máy khác cần cài Tesseract (Cài đặt → OCR).`;
   }
   if (/scan|ocr|ảnh/i.test(d.error ?? "")) {

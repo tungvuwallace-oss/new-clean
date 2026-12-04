@@ -1435,3 +1435,21 @@ export async function researchMetaAi(text: string, model: string): Promise<Paper
 export async function researchSummary(text: string, title: string, model: string): Promise<PaperSummary> {
   return await invoke<PaperSummary>("research_summary", { text, title, model });
 }
+
+// ---- Local AI step 6 ----
+/** Read an image / scanned PDF with a vision model (blocks like extractText). */
+export async function visionRead(path: string, model: string): Promise<TextBlock[]> {
+  return await invoke<TextBlock[]>("vision_read", { path, model });
+}
+
+export interface CloudPublic { configured: boolean; base_url: string; host: string; model: string }
+export const cloudConfigGet = () => tool<CloudPublic>("cloud_config_get", {}, () => ({ configured: false, base_url: "", host: "", model: "" }));
+export async function cloudConfigSet(baseUrl: string, model: string, key: string): Promise<CloudPublic> {
+  return await invoke<CloudPublic>("cloud_config_set", { baseUrl, model, key });
+}
+export async function cloudConfigClear(): Promise<void> {
+  await invoke("cloud_config_clear");
+}
+export async function cloudAnswer(query: string, contexts: { text: string; source: string }[], history: string, summarize: boolean): Promise<string> {
+  return await invoke<string>("cloud_answer", { query, contexts, history, summarize });
+}

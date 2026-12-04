@@ -1,0 +1,12 @@
+import { picksFor, isVisionModel, pickVisionModel } from "./models.ts";
+let fail = 0, n = 0;
+const ok = (c, m) => { n++; if (!c) { fail++; console.log("FAIL", m); } };
+ok(picksFor(4).text.id === "qwen3:1.7b" && picksFor(4).vision === null, "4 GB: light text model, no vision");
+ok(picksFor(8).text.id === "qwen3:4b" && picksFor(8).vision?.id === "gemma3:4b", "8 GB");
+ok(picksFor(16).text.id === "qwen3:8b" && picksFor(32).vision?.id === "qwen2.5vl:7b", "16+ GB");
+ok(picksFor(0).text.id === "qwen3:4b" && picksFor(0).note.includes("Chưa biết"), "unknown RAM");
+ok(picksFor(6).note.includes("OCR"), "low RAM note");
+ok(isVisionModel("gemma3:latest") && isVisionModel("qwen2.5vl:3b") && !isVisionModel("gemma3:1b") && !isVisionModel("qwen3:8b"), "vision names");
+ok(pickVisionModel(["qwen3:4b", "gemma3:4b", "qwen2.5vl:7b"]) === "qwen2.5vl:7b" && pickVisionModel(["qwen3:4b"]) === "", "pick vision");
+console.log(fail ? `${fail}/${n} FAIL` : `${n}/${n} pass`);
+process.exit(fail ? 1 : 0);

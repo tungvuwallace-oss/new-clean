@@ -22,7 +22,7 @@ fn ensure_vec_registered() {
 /// One SQLite file holds documents, chunks, vectors and the keyword index.
 pub fn open_index(path: &str) -> rusqlite::Result<Connection> {
     ensure_vec_registered();
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     conn.execute_batch(
         r#"
         PRAGMA journal_mode = WAL;
@@ -136,7 +136,34 @@ pub fn open_index(path: &str) -> rusqlite::Result<Connection> {
         "UPDATE chunks SET embedded=1 WHERE embedded=0 AND id IN (SELECT rowid FROM chunks_vec)",
         [],
     );
+    // Local AI step 6: the keyword index holds accent-free text so "hop dong"
+    // finds "hợp đồng" (Vietnamese users often type without accents).
+    if meta_get(&conn, "fts_folded").is_none() {
+        let _ = refold_fts(&mut conn);
+    }
     Ok(conn)
+}
+
+/// Text as stored in / searched against the keyword index: lower-case,
+/// accents and "đ" folded ("Hợp đồng" → "hop dong").
+pub fn fts_text(s: &str) -> String {
+    crate::vault::plain(s)
+}
+
+/// One-time rebuild of the keyword index with folded text.
+fn refold_fts(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM chunks_fts", [])?;
+    {
+        let mut read = tx.prepare("SELECT id, text FROM chunks")?;
+        let mut ins = tx.prepare("INSERT INTO chunks_fts(rowid, text) VALUES(?1, ?2)")?;
+        let rows = read.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?.unwrap_or_default())))?;
+        for row in rows.flatten() {
+            ins.execute(params![row.0, fts_text(&row.1)])?;
+        }
+    }
+    tx.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('fts_folded', '1')", [])?;
+    tx.commit()
 }
 
 pub struct DocMeta {
@@ -236,7 +263,7 @@ pub fn index_document(
         )?;
         tx.execute(
             "INSERT INTO chunks_fts(rowid, text) VALUES(?1, ?2)",
-            params![chunk_id, chunk.text],
+            params![chunk_id, fts_text(&chunk.text)],
         )?;
         for f in crate::facts::extract_facts(&chunk.text) {
             tx.execute(
@@ -303,7 +330,7 @@ pub fn index_document_text(
         let chunk_id = tx.last_insert_rowid();
         tx.execute(
             "INSERT INTO chunks_fts(rowid, text) VALUES(?1, ?2)",
-            params![chunk_id, chunk.text],
+            params![chunk_id, fts_text(&chunk.text)],
         )?;
         // Slice 1 — extract facts (money/date/contract/percent) with evidence
         // pointing at this exact chunk + page. LLM-free, so it's cheap inline.
@@ -1415,4 +1442,38 @@ pub fn facts_for_chunks(
         })
     })?;
     Ok(rows.filter_map(|r| r.ok()).collect())
+}
+
+#[cfg(test)]
+mod step6_tests {
+    use super::*;
+
+    #[test]
+    fn keyword_search_ignores_accents_and_old_indexes_are_refolded() {
+        let dir = std::env::temp_dir().join(format!("bz_fts_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("i.db");
+        let mut c = open_index(db.to_str().unwrap()).unwrap();
+        let meta = DocMeta { path: "/x/hd.pdf".into(), name: "hd.pdf".into(), ext: "pdf".into(), size: 1, mtime: 1 };
+        let chunk = |t: &str| crate::chunk::Chunk { text: t.into(), locator: "Trang 1".into(), page: Some(1), parent_text: String::new() };
+        index_document_text(&mut c, &meta, &[chunk("Hợp đồng thuê nhà, giá thuê 8.000.000 đồng/tháng. Đặt cọc 2 tháng."), chunk("Biên bản bàn giao")], 1).unwrap();
+        let hits = fts_search(&c, &crate::rerank::fts_query("hop dong thue nha"), 10).unwrap();
+        assert_eq!(hits.len(), 1, "typed without accents");
+        let first: i64 = c.query_row("SELECT MIN(id) FROM chunks", [], |r| r.get(0)).unwrap();
+        assert_eq!(fts_search(&c, &crate::rerank::fts_query("giá 8.000.000"), 10).unwrap()[0], first, "numbers rank first");
+        assert_eq!(fts_search(&c, &crate::rerank::fts_query("Đặt cọc"), 10).unwrap().len(), 1, "đ folded");
+        // An index made before step 6 (raw text in FTS) is refolded once on open.
+        c.execute("DELETE FROM chunks_fts", []).unwrap();
+        c.execute("INSERT INTO chunks_fts(rowid, text) SELECT id, text FROM chunks", []).unwrap();
+        c.execute("DELETE FROM meta WHERE key = 'fts_folded'", []).unwrap();
+        // SQLite's own folding misses "đ" and stacked accents ("Đặt").
+        assert!(fts_search(&c, &crate::rerank::fts_query("dat"), 10).unwrap().is_empty());
+        drop(c);
+        let c = open_index(db.to_str().unwrap()).unwrap();
+        assert_eq!(fts_search(&c, &crate::rerank::fts_query("dat"), 10).unwrap().len(), 1);
+        assert_eq!(meta_get(&c, "fts_folded").as_deref(), Some("1"));
+        drop(c);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

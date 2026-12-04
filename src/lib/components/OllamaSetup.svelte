@@ -20,9 +20,10 @@
     minRam: number; // RAM (GB) at/above which this runs comfortably
   }
   const MODELS: ModelOption[] = [
-    { id: "qwen2.5:1.5b", label: "qwen2.5:1.5b", sizeGb: 1, descKey: "ob.model15bDesc", minRam: 0 },
+    // Step 6: Qwen 3 family (better Vietnamese); same thresholds as models.ts.
+    { id: "qwen3:1.7b", label: "qwen3:1.7b", sizeGb: 1.4, descKey: "ob.model15bDesc", minRam: 0 },
     { id: "qwen3:4b", label: "qwen3:4b", sizeGb: 2.5, descKey: "ob.model3bDesc", minRam: 8 },
-    { id: "qwen2.5:7b", label: "qwen2.5:7b", sizeGb: 5, descKey: "ob.model7bDesc", minRam: 16 },
+    { id: "qwen3:8b", label: "qwen3:8b", sizeGb: 5.2, descKey: "ob.model7bDesc", minRam: 16 },
   ];
 
   let ram = $state(0);

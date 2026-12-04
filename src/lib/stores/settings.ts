@@ -1,6 +1,7 @@
 import { writable, get } from "svelte/store";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { ollamaStatus, buildFlavor, type OllamaStatus } from "../bridge";
+import { isVisionModel, pickVisionModel } from "../models";
 
 export const ollama = writable<OllamaStatus>({ running: false, models: [] });
 /** Whether AI answering (Ollama) is on. */
@@ -20,12 +21,18 @@ export const flavor = writable<"full" | "lite">("full");
 let store: Store | null = null;
 const FILE = "settings.json";
 
-const PREFERRED = ["qwen3:4b", "qwen2.5:3b", "qwen2.5:1.5b"];
+const PREFERRED = ["qwen3:8b", "qwen3:4b", "qwen3:1.7b", "qwen2.5:7b", "qwen2.5:3b", "qwen2.5:1.5b"];
 
 function pickDefaultModel(models: string[], saved?: string): string {
   if (saved && models.includes(saved)) return saved;
   for (const p of PREFERRED) if (models.includes(p)) return p;
-  return models[0] ?? "";
+  // Never default the chat to an image-only model (Qwen2.5-VL, LLaVA…).
+  return models.find((m) => !isVisionModel(m) || m.startsWith("gemma3")) ?? models[0] ?? "";
+}
+
+/** Step 6: the installed model used to read images and scans ("" = none). */
+export function visionModel(): string {
+  return pickVisionModel(get(ollama).models);
 }
 
 export async function initSettings(): Promise<void> {

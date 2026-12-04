@@ -81,6 +81,7 @@
   onMount(refreshWatchRoots);
   import PermissionBanner from "./PermissionBanner.svelte";
   import OllamaSetup from "./OllamaSetup.svelte";
+  import AiExtras from "./AiExtras.svelte";
 
   let refreshing = $state(false);
   let ocrLabel = $state("Tesseract OCR (vie+eng)");
@@ -200,6 +201,8 @@
           </select>
         </label>
       {/if}
+
+      <AiExtras />
 
       <p class="disclaimer">{$t("set.aiDisclaimer")}</p>
     </section>

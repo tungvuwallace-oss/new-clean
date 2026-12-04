@@ -208,10 +208,9 @@ pub fn summarize_request(query: &str, model: &str, contexts: &[ContextItem], his
     summarize_request_at(BASE, query, model, contexts, history)
 }
 
-fn summarize_request_at(base: &str, query: &str, model: &str, contexts: &[ContextItem], history: &str) -> Result<String, String> {
-    if contexts.is_empty() {
-        return Ok("Tài liệu chưa có nội dung đọc được.".to_string());
-    }
+/// Prompt for a whole-document summary request (shared by Ollama and the
+/// optional cloud mode, so both follow the same rules).
+pub fn summarize_prompt(query: &str, contexts: &[ContextItem], history: &str) -> String {
     let mut ctx = String::new();
     for c in contexts {
         ctx.push_str(&format!("=== {} ===\n{}\n\n", c.source, c.text));
@@ -221,7 +220,7 @@ fn summarize_request_at(base: &str, query: &str, model: &str, contexts: &[Contex
     } else {
         format!("HỘI THOẠI TRƯỚC ĐÓ (để hiểu yêu cầu):\n{history}\n\n")
     };
-    let prompt = format!(
+    format!(
         "{history_block}Bạn là trợ lý đọc tài liệu. Người dùng yêu cầu: \"{query}\"
 
 Hãy làm đúng yêu cầu đó dựa trên nội dung bên dưới, theo dạng:
@@ -233,7 +232,14 @@ Nếu có nhiều tài liệu, làm lần lượt cho từng tài liệu (ghi t�
 NỘI DUNG:
 {ctx}
 KẾT QUẢ:"
-    );
+    )
+}
+
+fn summarize_request_at(base: &str, query: &str, model: &str, contexts: &[ContextItem], history: &str) -> Result<String, String> {
+    if contexts.is_empty() {
+        return Ok("Tài liệu chưa có nội dung đọc được.".to_string());
+    }
+    let prompt = summarize_prompt(query, contexts, history);
     let resp = ureq::post(&format!("{base}/api/generate"))
         .timeout(Duration::from_secs(300))
         .send_json(serde_json::json!({
@@ -861,6 +867,41 @@ BÀI:
     Ok(s)
 }
 
+// ---- Local AI step 6: vision model reads images and scans -------------------
+
+/// Ollama models that accept images (by name). gemma3:1b is text-only.
+pub fn is_vision_model(name: &str) -> bool {
+    let n = name.to_lowercase();
+    (n.starts_with("gemma3") && !n.starts_with("gemma3:1b") && !n.starts_with("gemma3:270m"))
+        || ["qwen2.5vl", "qwen2.5-vl", "qwen3-vl", "llava", "minicpm-v", "llama3.2-vision", "granite3.2-vision", "moondream"].iter().any(|k| n.starts_with(k))
+}
+
+const VISION_PROMPT: &str = "Chép lại NGUYÊN VĂN toàn bộ chữ trong ảnh này.
+Quy tắc: giữ đúng dấu tiếng Việt, số, ngày tháng, số tiền, xuống dòng như trong ảnh; bảng thì mỗi hàng một dòng, các ô cách nhau bằng \" | \"; chữ viết tay cũng chép; chỗ nào không đọc được ghi [không rõ] — tuyệt đối không đoán hay thêm chữ.
+Nếu ảnh KHÔNG có chữ, chỉ viết một dòng mô tả ngắn bằng tiếng Việt, bắt đầu bằng \"Ảnh: \".
+Không viết lời mở đầu, không giải thích.";
+
+/// Text of one image (PNG/JPEG bytes) read by a vision model.
+pub fn vision_read_at(base: &str, model: &str, image: &[u8]) -> Result<String, String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(image);
+    let resp = ureq::post(&format!("{base}/api/generate"))
+        .timeout(Duration::from_secs(300))
+        .send_json(serde_json::json!({
+            "model": model, "prompt": VISION_PROMPT, "images": [b64], "stream": false,
+            "options": { "temperature": 0, "seed": 7, "num_ctx": 8192 }
+        }))
+        .map_err(|e| format!("Không gọi được mô hình đọc ảnh: {e}"))?;
+    let body: serde_json::Value = resp.into_json().map_err(|e| e.to_string())?;
+    let out = body["response"].as_str().unwrap_or("").trim();
+    let out = out.trim_start_matches("```text").trim_start_matches("```").trim_end_matches("```").trim();
+    Ok(out.to_string())
+}
+
+pub fn vision_read(model: &str, image: &[u8]) -> Result<String, String> {
+    vision_read_at(BASE, model, image)
+}
+
 /// Name a topic cluster in 2-4 words, grounded in the file names + summaries.
 /// Returns a short Vietnamese label like "Hồ sơ visa Nhật" or "Tờ khai thuế".
 pub fn label_topic(context: &str, model: &str) -> Result<String, String> {
@@ -971,16 +1012,8 @@ Các cụm từ khoá:"
 
 /// Generate a grounded answer from retrieved chunks via Ollama. The model is
 /// instructed to answer ONLY from the provided passages (grounded-generative).
-pub fn answer(
-    query: &str,
-    model: &str,
-    contexts: &[ContextItem],
-    personalization: &str,
-    history: &str,
-) -> Result<String, String> {
-    if contexts.is_empty() {
-        return Ok("Không tìm thấy thông tin này trong nguồn.".to_string());
-    }
+/// Prompt for a grounded answer (shared by Ollama and the optional cloud mode).
+pub fn answer_prompt(query: &str, contexts: &[ContextItem], personalization: &str, history: &str) -> String {
     let mut ctx = String::new();
     for (i, c) in contexts.iter().enumerate() {
         ctx.push_str(&format!("[{}] ({})\n{}\n\n", i + 1, c.source, c.text));
@@ -997,7 +1030,7 @@ pub fn answer(
     // Note: the app already shows source chips under the answer, so the model is
     // NOT asked to inline-cite — that only added noise (e.g. a literal "[nguồn]")
     // and hurt small-model quality. Grounding is enforced by the rules below.
-    let prompt = format!(
+    format!(
         "{personalization}{history_block}Bạn là trợ lý đọc tài liệu cho người dùng. Hãy trả lời câu hỏi dựa trên NỘI DUNG TÀI LIỆU bên dưới.
 
 CÁCH LÀM:
@@ -1013,7 +1046,20 @@ NỘI DUNG TÀI LIỆU:
 CÂU HỎI: {query}
 
 TRẢ LỜI:"
-    );
+    )
+}
+
+pub fn answer(
+    query: &str,
+    model: &str,
+    contexts: &[ContextItem],
+    personalization: &str,
+    history: &str,
+) -> Result<String, String> {
+    if contexts.is_empty() {
+        return Ok("Không tìm thấy thông tin này trong nguồn.".to_string());
+    }
+    let prompt = answer_prompt(query, contexts, personalization, history);
 
     let resp = ureq::post(&format!("{BASE}/api/generate"))
         .timeout(Duration::from_secs(300))
@@ -1031,7 +1077,7 @@ TRẢ LỜI:"
 
 /// Strip leaked prompt scaffolding from a model answer: stray "[nguồn]"/"[source]"
 /// labels, a leading "TRẢ LỜI:" echo, and inline citation brackets like "[1]".
-fn clean_answer(raw: &str) -> String {
+pub fn clean_answer(raw: &str) -> String {
     let mut s = raw.trim().to_string();
     // Drop a leading echo of the answer label.
     for lead in ["TRẢ LỜI:", "Trả lời:", "ANSWER:"] {
@@ -1223,5 +1269,18 @@ mod tests {
         assert_eq!(s.dropped, 2);
         let seen = h.join().unwrap();
         assert!(seen[1]["prompt"].as_str().unwrap().contains("Tín dụng vi mô"));
+    }
+
+    #[test]
+    fn vision_reads_images_through_ollama() {
+        assert!(is_vision_model("gemma3:4b") && is_vision_model("qwen2.5vl:7b") && is_vision_model("llava:latest"));
+        assert!(!is_vision_model("gemma3:1b") && !is_vision_model("qwen3:4b"));
+        let (base, h) = fake_ollama(vec!["```text\nCỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nSố tiền: 8.000.000 đồng\n```"]);
+        let out = vision_read_at(&base, "gemma3:4b", &[0x89, b'P', b'N', b'G']).unwrap();
+        assert_eq!(out, "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM\nSố tiền: 8.000.000 đồng");
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["images"][0], "iVBORw==");
+        assert_eq!(seen[0]["options"]["temperature"], 0);
+        assert!(seen[0]["prompt"].as_str().unwrap().contains("không đoán"));
     }
 }

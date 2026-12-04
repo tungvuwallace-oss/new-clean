@@ -1310,3 +1310,20 @@ npm run tauri icon src-tauri/icons/source.png
 > Việt/Anh, tên riêng, năm, PDF thật tạo bằng LibreOffice, AI bịa tác giả/số bị loại, Word in nghiêng), `npm run
 > test:cite` 32/32, work 12/12, các bộ test khác, svelte-check, Playwright (thư viện → đổi kiểu → sửa → lưu Word,
 > bảng tổng quan, tóm tắt bài). Chưa đo với Ollama thật; không tra DOI trên mạng (giữ chạy offline).
+
+> **AI LOCAL – bước 6: tìm kiếm tốt hơn, đọc ảnh, chế độ nâng cao.** **Tìm không dấu** (`store.rs`, `rerank.rs`): chỉ
+> mục từ khoá lưu chữ đã bỏ dấu (“hop dong dat coc” tìm ra “hợp đồng đặt cọc”, “đ” → “d”); chỉ mục cũ tự làm lại một
+> lần khi mở. Số tiền “8.000.000” tìm như một cụm. Kết quả từ khoá + vector được **xếp hạng lại** theo trùng từ,
+> trùng cặp âm tiết, trùng cụm, đúng con số và đúng dấu (“bàn” khác “bạn”). Bản Lite giờ tìm được bằng từ khoá dù
+> không có mô hình vector. Vẫn dùng vector E5-small (384 chiều): đổi sang bge-m3 cần tính lại toàn bộ chỉ mục, để
+> sau khi có bộ câu hỏi đo. **Đọc ảnh** (`llm::vision_read`, lệnh `vision_read`): ảnh, HEIC, PDF scan (tối đa 10
+> trang) được mô hình đọc ảnh trên máy (gemma3:4b / qwen2.5vl:7b) chép lại nguyên văn, chữ không rõ ghi “[không rõ]”;
+> dùng tự động khi OCR không ra chữ. **Chọn mô hình theo RAM** (`models.ts`, Cài đặt → AI): dưới 8 GB qwen3:1.7b,
+> 8 GB qwen3:4b + gemma3:4b, từ 16 GB qwen3:8b + qwen2.5vl:7b, có nút tải. **Chế độ nâng cao** (`cloud.rs`,
+> `stores/cloud.ts`, `ConsentDialog.svelte`, `AiExtras.svelte`): không bắt buộc, dùng API key của chính người dùng
+> (OpenAI, Gemini, Anthropic hoặc máy chủ trên máy như LM Studio); khoá lưu trong file chỉ chủ máy đọc được (0600),
+> giao diện không bao giờ thấy lại khoá; chỉ nhận https (http chỉ cho localhost). Bật theo từng lần mở app, và
+> **mỗi câu hỏi đều hiện hộp đồng ý** nói rõ gửi tới đâu, câu hỏi, file nào, bao nhiêu ký tự; chọn “Không gửi” thì
+> chỉ hiện đoạn trích trên máy. Câu trả lời ghi rõ “đã gửi lên mạng theo đồng ý của bạn”. Verify: **66 test Rust**,
+> `npm run test:models` 7/7, các bộ test khác, svelte-check, Playwright (cài đặt mô hình, lưu khoá, từ chối rồi đồng
+> ý gửi). Chưa thử với Ollama đọc ảnh thật và nhà cung cấp thật.

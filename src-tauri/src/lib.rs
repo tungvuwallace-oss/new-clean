@@ -12,6 +12,8 @@ mod tools;
 mod office;
 mod workdocs;
 mod research;
+mod rerank;
+mod cloud;
 mod audio;
 mod dossier;
 mod transfer;
@@ -1774,6 +1776,102 @@ fn research_summary(text: String, title: String, model: String) -> Result<llm::P
     llm::paper_summary(&text, &title, &model)
 }
 
+/// Local AI step 6: read an image or a scanned PDF with a vision model
+/// (Gemma 3, Qwen2.5-VL… via Ollama). Returns blocks like extract_text.
+#[tauri::command(async)]
+fn vision_read(path: String, model: String) -> Result<Vec<extract::TextBlock>, String> {
+    if !llm::is_vision_model(&model) {
+        return Err("Mô hình này không đọc được ảnh — tải mô hình đọc ảnh trong Cài đặt.".into());
+    }
+    let ext = std::path::Path::new(&path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+    let tmp = std::env::temp_dir().join(format!("bz_vision_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+    let _ = std::fs::create_dir_all(&tmp);
+    let result = (|| {
+        match ext.as_str() {
+            "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" => {
+                images.push(("Ảnh".into(), std::fs::read(&path).map_err(|e| format!("Không mở được ảnh: {e}"))?));
+            }
+            "heic" | "heif" => {
+                // iPhone photos: convert with the system's own tool (macOS sips).
+                let out = tmp.join("anh.jpg");
+                let ok = tool_command("sips").args(["-s", "format", "jpeg"]).arg(&path).arg("--out").arg(&out).output().map(|o| o.status.success()).unwrap_or(false);
+                if !ok {
+                    return Err("Ảnh HEIC chưa đọc được trên máy này — hãy xuất ảnh sang JPG.".to_string());
+                }
+                images.push(("Ảnh".into(), std::fs::read(&out).map_err(|e| e.to_string())?));
+            }
+            "pdf" => {
+                const MAX_PAGES: u32 = 10;
+                let ok = tool_command("pdftoppm").args(["-png", "-r", "110", "-l", &MAX_PAGES.to_string()]).arg(&path).arg(tmp.join("p")).output().map(|o| o.status.success()).unwrap_or(false);
+                if !ok {
+                    return Err("Để AI đọc PDF scan cần công cụ tách trang (poppler). Ảnh chụp thì đọc được ngay.".to_string());
+                }
+                let mut pages: Vec<std::path::PathBuf> = std::fs::read_dir(&tmp).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+                pages.sort();
+                for (i, p) in pages.iter().enumerate() {
+                    images.push((format!("Trang {}", i + 1), std::fs::read(p).map_err(|e| e.to_string())?));
+                }
+            }
+            _ => return Err("Chỉ đọc được ảnh (JPG, PNG, HEIC…) và PDF scan.".to_string()),
+        }
+        let mut blocks = Vec::new();
+        for (i, (loc, bytes)) in images.iter().enumerate() {
+            let text = llm::vision_read(&model, bytes)?;
+            if !text.trim().is_empty() {
+                blocks.push(extract::TextBlock { index: i as u32, text, locator: format!("{loc} · AI đọc ảnh"), page: if ext == "pdf" { Some(i as u32 + 1) } else { None } });
+            }
+        }
+        if blocks.is_empty() {
+            return Err("AI không đọc được nội dung ảnh.".to_string());
+        }
+        Ok(blocks)
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+// ---- Local AI step 6: advanced mode (own API key; the UI asks every time) ----
+
+fn cloud_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn cloud_config_get(app: tauri::AppHandle) -> Result<cloud::CloudPublic, String> {
+    Ok(cloud::public(cloud::load(&cloud_dir(&app)?).as_ref()))
+}
+
+#[tauri::command(async)]
+fn cloud_config_set(base_url: String, model: String, key: String, app: tauri::AppHandle) -> Result<cloud::CloudPublic, String> {
+    cloud::save(&cloud_dir(&app)?, &base_url, &model, &key)
+}
+
+#[tauri::command(async)]
+fn cloud_config_clear(app: tauri::AppHandle) -> Result<(), String> {
+    cloud::clear(&cloud_dir(&app)?);
+    Ok(())
+}
+
+/// Answer (or summarize) with the user's own cloud model, same grounded prompt
+/// as the local model. Called only after the user agreed in the consent dialog.
+#[tauri::command(async)]
+fn cloud_answer(
+    query: String,
+    contexts: Vec<llm::ContextItem>,
+    history: Option<String>,
+    summarize: bool,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let cfg = cloud::load(&cloud_dir(&app)?).ok_or("Chưa cài đặt chế độ nâng cao.")?;
+    if contexts.is_empty() {
+        return Ok("Không tìm thấy thông tin này trong nguồn.".to_string());
+    }
+    let h = history.unwrap_or_default();
+    let prompt = if summarize { llm::summarize_prompt(&query, &contexts, &h) } else { llm::answer_prompt(&query, &contexts, "", &h) };
+    cloud::complete(&cfg, &prompt)
+}
+
 /// Quick file search (names) across the home folder; index builds in the background.
 #[tauri::command(async)]
 fn quick_search(q: String, app: tauri::AppHandle) -> finder::SearchResult {
@@ -1859,18 +1957,22 @@ fn ram_class(ram: u32) -> &'static str {
 /// Pick a sensible default model for the machine's RAM (only among installed
 /// ones when possible; otherwise the name we'd suggest downloading).
 fn suggest_model(ram: u32, installed: &[String]) -> String {
-    let want = if ram == 0 || ram < 8 {
-        "qwen2.5:1.5b"
+    // Same thresholds as src/lib/models.ts (step 6: Qwen 3 family).
+    let want = if ram == 0 {
+        "qwen3:4b"
+    } else if ram < 8 {
+        "qwen3:1.7b"
     } else if ram < 16 {
         "qwen3:4b"
     } else {
-        "qwen2.5:7b"
+        "qwen3:8b"
     };
     // Prefer an installed model near the target; else the target name.
     if installed.iter().any(|m| m == want) {
         return want.to_string();
     }
-    if let Some(m) = installed.first() {
+    // An installed text model (not an image-only pick) beats downloading one.
+    if let Some(m) = installed.iter().find(|m| !llm::is_vision_model(m) || m.starts_with("gemma3")) {
         return m.clone();
     }
     want.to_string()
@@ -2629,11 +2731,11 @@ fn query_facts(query: String, fact_type: Option<String>, scope: Option<String>, 
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    ensure_embedder(&state)?;
-    let qemb = {
+    // No embedding model (Lite, or not downloaded yet) → keyword search only.
+    let qemb = ensure_embedder(&state).ok().and_then(|_| {
         let guard = state.embedder.lock().unwrap();
-        guard.as_ref().unwrap().embed_query(q)?
-    };
+        guard.as_ref().and_then(|e| e.embed_query(q).ok())
+    });
     let db_guard = state.db.lock().unwrap();
     let db = match db_guard.as_ref() {
         Some(c) => c,
@@ -2641,7 +2743,7 @@ fn query_facts(query: String, fact_type: Option<String>, scope: Option<String>, 
     };
     let allow = scope_filter(db, &state, &scope);
     // Retrieve evidence chunks, honoring scope isolation, then pull facts.
-    let hits: Vec<SearchHit> = retrieve_scored(db, &qemb, q, 120)
+    let hits: Vec<SearchHit> = retrieve_scored(db, qemb.as_deref(), q, 120)
         .into_iter()
         .map(|(_, h)| h)
         .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
@@ -3440,41 +3542,6 @@ fn ensure_embedder(state: &State<AppState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Common Vietnamese/English function words that add noise to keyword search.
-/// Dropping them lets rare, meaningful terms (names, places) dominate ranking.
-fn is_stopword(w: &str) -> bool {
-    matches!(
-        w,
-        // Vietnamese
-        "tìm" | "tôi" | "mình" | "bạn" | "file" | "tệp" | "tài" | "liệu" | "về" | "của"
-            | "cho" | "là" | "và" | "các" | "những" | "một" | "này" | "đó" | "có" | "được"
-            | "trong" | "với" | "hay" | "hoặc" | "nào" | "gì" | "ở" | "trên" | "dưới" | "ra"
-            | "cái" | "sự" | "thì" | "mà" | "để" | "khi" | "từ" | "theo" | "giúp" | "hãy"
-            // English
-            | "the" | "a" | "an" | "of" | "for" | "to" | "in" | "on" | "and" | "or" | "is"
-            | "are" | "my" | "me" | "find" | "about" | "with" | "this" | "that"
-            | "please" | "show"
-    )
-}
-
-/// Build a safe FTS5 MATCH query. Stopwords are dropped so meaningful terms
-/// dominate; each remaining term gets a prefix wildcard for partial matches.
-/// Falls back to all tokens if everything was a stopword.
-fn build_fts_query(q: &str) -> String {
-    let tokens: Vec<String> = q
-        .split_whitespace()
-        .map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let meaningful: Vec<&String> = tokens.iter().filter(|w| !is_stopword(w) && w.len() >= 2).collect();
-    let chosen: Vec<&String> = if meaningful.is_empty() { tokens.iter().collect() } else { meaningful };
-    chosen
-        .iter()
-        .map(|w| format!("\"{}\"*", w)) // prefix match for partial words
-        .collect::<Vec<_>>()
-        .join(" OR ")
-}
-
 #[derive(Serialize)]
 struct SearchHit {
     chunk_id: i64,
@@ -3492,17 +3559,18 @@ struct SearchHit {
 /// RRF-fused retrieval on one index connection → (score, hit), ranked.
 fn retrieve_scored(
     db: &rusqlite::Connection,
-    qemb: &[f32],
+    qemb: Option<&[f32]>,
     q: &str,
     limit: usize,
 ) -> Vec<(f64, SearchHit)> {
     use std::collections::{HashMap, HashSet};
-    let vec_hits = store::knn(db, qemb, 20).unwrap_or_default();
-    let fts_q = build_fts_query(q);
+    let vec_hits = qemb.map(|e| store::knn(db, e, 30).unwrap_or_default()).unwrap_or_default();
+    // Step 6: accent-free keyword query against the folded index.
+    let fts_q = rerank::fts_query(q);
     let fts_hits = if fts_q.is_empty() {
         Vec::new()
     } else {
-        store::fts_search(db, &fts_q, 20).unwrap_or_default()
+        store::fts_search(db, &fts_q, if qemb.is_some() { 30 } else { 60 }).unwrap_or_default()
     };
     let k = 60.0f64;
     // Weight semantic (vector) higher than keyword. Keyword matches on common
@@ -3530,27 +3598,19 @@ fn retrieve_scored(
     }
     let mut ranked: Vec<(i64, f64)> = score.into_iter().collect();
     ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    ranked.truncate(limit);
-    // Relevance floor: drop the weak tail (matches far below the best hit). Keeps
-    // results focused on genuinely relevant docs instead of a long noisy list,
-    // and gives the LLM cleaner context. The top hit always survives.
-    if let Some(&(_, top)) = ranked.first() {
-        if top > 0.0 {
-            let floor = top * 0.35;
-            ranked.retain(|(_, s)| *s >= floor);
-        }
-    }
+    // Re-rank a wider pool than we return (step 6), then cut.
+    ranked.truncate((limit * 2).max(40));
     // Hide 'missing' documents (deleted on disk) from results — their data is
     // kept for restore/cleanup but they shouldn't surface in search.
     let missing: std::collections::HashSet<i64> =
         store::missing_doc_ids(db).unwrap_or_default().into_iter().collect();
-    let mut out = Vec::new();
+    let mut pool: Vec<(f64, SearchHit)> = Vec::new();
     for (id, sc) in ranked {
         if let Ok(Some(d)) = store::chunk_detail(db, id) {
             if missing.contains(&d.doc_id) {
                 continue;
             }
-            out.push((
+            pool.push((
                 sc,
                 SearchHit {
                     chunk_id: id,
@@ -3567,6 +3627,20 @@ fn retrieve_scored(
             ));
         }
     }
+    // Vietnamese-aware re-ranking: whole words, phrases, numbers, accents;
+    // the file name counts too ("hợp đồng thuê nhà.pdf").
+    let texts: Vec<String> = pool.iter().map(|(_, h)| format!("{} {}", h.doc_name, h.text)).collect();
+    let items: Vec<(f64, &str)> = pool.iter().zip(texts.iter()).map(|((sc, _), t)| (*sc, t.as_str())).collect();
+    let order = rerank::rerank(q, &items);
+    let mut slots: Vec<Option<(f64, SearchHit)>> = pool.into_iter().map(Some).collect();
+    let mut out: Vec<(f64, SearchHit)> = order.iter().filter_map(|(i, s)| slots[*i].take().map(|(_, h)| (*s, h))).collect();
+    // Relevance floor: drop the weak tail (far below the best hit). The top hit always survives.
+    if let Some(top) = out.first().map(|x| x.0) {
+        if top > 0.0 {
+            out.retain(|(s, _)| *s >= top * 0.35);
+        }
+    }
+    out.truncate(limit);
     out
 }
 
@@ -3604,11 +3678,11 @@ fn search(
     if q.is_empty() {
         return Ok(Vec::new());
     }
-    ensure_embedder(&state)?;
-    let qemb = {
+    // No embedding model (Lite, or not downloaded yet) → keyword search only.
+    let qemb = ensure_embedder(&state).ok().and_then(|_| {
         let guard = state.embedder.lock().unwrap();
-        guard.as_ref().unwrap().embed_query(q)?
-    };
+        guard.as_ref().and_then(|e| e.embed_query(q).ok())
+    });
     let db_guard = state.db.lock().unwrap();
     let db = match db_guard.as_ref() {
         Some(c) => c,
@@ -3619,7 +3693,7 @@ fn search(
     // requested limit. Scope isolation is ABSOLUTE — a doc outside the session
     // is never returned even if its vector is more similar.
     let fetch = if allow.is_some() { limit * 6 + 20 } else { limit };
-    let hits = retrieve_scored(db, &qemb, q, fetch)
+    let hits = retrieve_scored(db, qemb.as_deref(), q, fetch)
         .into_iter()
         .map(|(_, h)| h)
         .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
@@ -3812,6 +3886,11 @@ pub fn run() {
             research_meta,
             research_meta_ai,
             research_summary,
+            vision_read,
+            cloud_config_get,
+            cloud_config_set,
+            cloud_config_clear,
+            cloud_answer,
             work_explain_changes,
             work_extract_table,
             work_draft,

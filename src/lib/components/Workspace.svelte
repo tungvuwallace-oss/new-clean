@@ -9,6 +9,8 @@
   import StudyPanel from "./StudyPanel.svelte";
   import { studyOpen, loadDecks } from "../stores/study";
   import LibraryPanel from "./LibraryPanel.svelte";
+  import ConsentDialog from "./ConsentDialog.svelte";
+  import { cloudCfg, cloudMode, loadCloud } from "../stores/cloud";
   import { libraryOpen, loadLibrary } from "../stores/library";
   import { rec, pauseRec, stopRec, fmtClock } from "../stores/recording";
   import { messages, sendMessage, clearChat, loadSessionChat, runCompare, searchTarget } from "../stores/chat";
@@ -43,6 +45,7 @@
   }
   void loadDecks();
   void loadLibrary();
+  void loadCloud();
   let copied = $state<number | null>(null);
   function copyQuizlet(m: ChatMessage) {
     void navigator.clipboard?.writeText(m.doc?.text ?? "").then(() => (copied = m.id)).catch(() => {});
@@ -285,7 +288,7 @@
                   <div class="ai-tag">Bản nháp do AI soạn — đọc lại và điền chỗ […] trước khi dùng</div>
                   {#if !editing[m.id]}<p class="answer">{plainDraft(edits[m.id] ?? m.text)}</p>{/if}
                 {:else}
-                  <div class="ai-tag">{m.doc || m.changes ? "Kết quả do AI xử lý — kiểm tra lại trước khi dùng" : $t("ws.answerTag")}</div>
+                  <div class="ai-tag" class:cloud={!!m.cloud}>{m.cloud ? `Trả lời bằng AI nâng cao (${m.cloud}) · đã gửi lên mạng theo đồng ý của bạn` : m.doc || m.changes ? "Kết quả do AI xử lý — kiểm tra lại trước khi dùng" : $t("ws.answerTag")}</div>
                   <p class="answer">{m.text}</p>
                 {/if}
                 {#if m.hits.length}
@@ -302,7 +305,11 @@
                   </details>
                 {/if}
               {:else if m.error}
-                <p class="err">{$t("ws.aiError", { err: m.error ?? "" })}</p>
+                {#if m.error.startsWith("Bạn đã chọn không gửi")}
+                  <p class="lead">Đã không gửi — câu hỏi và tài liệu vẫn ở trên máy. Các đoạn liên quan nhất trong nguồn:</p>
+                {:else}
+                  <p class="err">{$t("ws.aiError", { err: m.error ?? "" })}</p>
+                {/if}
                 {@render sourceList(m.hits, 5)}
               {:else if m.text}
                 <p class="answer plain">{m.text}</p>
@@ -380,12 +387,17 @@
       {#if hasMsgs}
         <button class="newchat" onclick={clearChat}>{$t("ws.newChat")}</button>
       {/if}
+      {#if $cloudCfg.configured}
+        <button class="newchat cloud-btn" class:on={$cloudMode} aria-pressed={$cloudMode} onclick={() => cloudMode.set(!$cloudMode)}
+          title="Dùng AI qua mạng bằng API key của bạn — luôn hỏi trước khi gửi">☁️ AI nâng cao: {$cloudMode ? `Bật (${$cloudCfg.host})` : "Tắt"}</button>
+      {/if}
     </div>
   </div>
   {/if}
 </section>
 <StudyPanel />
 <LibraryPanel />
+<ConsentDialog />
 
 <style>
   .chat {
@@ -553,4 +565,6 @@
   .send:hover:not(:disabled) { background: var(--accent-ink); }
   .newchat { font-size: 12px; color: var(--ink-faint); background: none; border: none; }
   .newchat:hover { color: var(--ink); text-decoration: underline; }
+  .cloud-btn.on { color: var(--warn); font-weight: 700; }
+  .ai-tag.cloud { color: var(--warn); }
 </style>

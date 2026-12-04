@@ -1,11 +1,23 @@
 import { writable, get } from "svelte/store";
+import { visionRead } from "../bridge";
 import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit, type Change } from "../bridge";
-import { aiActive, aiModel } from "./settings";
+import { aiActive, aiModel, visionModel } from "./settings";
 import { sessionDocuments, sessionSources, activeSessionKind } from "./session";
 import { roleHint } from "./work";
 import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, profileContext, type DocText } from "./docread";
 import { summarizeDocuments, profilesFor } from "./summaries";
 import { citeHints, ensureMetas } from "./library";
+import { cloudOn, cloudAsk, cloudCfg } from "./cloud";
+
+/** Step 6: local model, or — when the user turned on advanced mode — their own
+ *  cloud model after a consent dialog. */
+async function answerAI(query: string, contexts: { text: string; source: string }[], history: string, summarize = false): Promise<string> {
+  if (cloudOn()) return await cloudAsk(query, contexts, history, summarize);
+  return summarize ? await ollamaSummarizeRequest(query, get(aiModel), contexts, history) : await ollamaAnswer(query, get(aiModel), contexts, history);
+}
+const aiOrCloud = () => aiActive() || cloudOn();
+/** Label for answers made by the cloud model ("" = local). */
+const cloudTag = () => (cloudOn() ? get(cloudCfg).host : "");
 
 export interface ChatMessage {
   id: number;
@@ -23,6 +35,8 @@ export interface ChatMessage {
   deck?: { id: string; cards: number; quiz: number };
   /** Step 4: live progress text for long jobs (transcription). */
   progress?: string;
+  /** Step 6: answered by the user's own cloud model (its host). */
+  cloud?: string;
   /** Step 5: result of a library task — show "Sửa thông tin trích dẫn". */
   refs?: boolean;
 }
@@ -196,6 +210,17 @@ export async function loadTexts(sources: { path: string; name: string; kind: str
       } catch (e) {
         d = { path: s.path, name: s.name, kind: s.kind, text: "", error: errMsg(e) };
       }
+      // Step 6: photo / scan that OCR could not read → let a vision model read it.
+      const scanLike = s.kind === "image" || /\.(pdf|heic|heif|jpe?g|png|webp)$/i.test(s.path);
+      const vm = visionModel();
+      if (scanLike && d.text.trim().length < 20 && vm && aiActive()) {
+        try {
+          const blocks = await visionRead(s.path, vm);
+          d = { ...d, text: blocksToText(blocks), error: null };
+        } catch (e) {
+          d = { ...d, error: d.error ?? errMsg(e) };
+        }
+      }
       // Only cache successes: an image may become readable once OCR is installed.
       if (d.text) textCache.set(s.path, d);
     }
@@ -208,6 +233,8 @@ export async function loadTexts(sources: { path: string; name: string; kind: str
 /** Long document → part summaries (map step), so the final answer sees all of it. */
 export async function condense(d: DocText, budget: number, onPart: () => void): Promise<string> {
   if (d.text.length <= budget) return d.text;
+  // No local model (advanced mode only): send the beginning rather than nothing.
+  if (!aiActive()) return d.text.slice(0, budget);
   const parts = splitParts(d.text);
   const sums: string[] = [];
   for (const p of parts) {
@@ -267,7 +294,7 @@ async function sendMessageInner(query: string): Promise<void> {
   // requests read everything (long docs via part summaries). Images without
   // readable text are explained instead of "nothing found".
   const sources = get(sessionSources);
-  if (aiActive() && sources.length && intent !== "fact" && !(intent === "compare" && get(sessionDocuments).length >= 2)) {
+  if (aiOrCloud() && sources.length && intent !== "fact" && !(intent === "compare" && get(sessionDocuments).length >= 2)) {
     patch({ text: `__overview_progress__:0:${sources.length}` });
     const texts = await loadTexts(sources, (i) => patch({ text: `__overview_progress__:${i}:${sources.length}` }));
     const readable = texts.filter((d) => d.text.trim().length > 0);
@@ -303,10 +330,8 @@ async function sendMessageInner(query: string): Promise<void> {
         if (get(activeSessionKind) === "luan_an") await ensureMetas(readable);
         const cite = get(activeSessionKind) === "luan_an" ? citeHints(readable) : "";
         if (cite) contexts.unshift({ text: cite, source: "cách trích dẫn" });
-        const ans = wantsSummary
-          ? await ollamaSummarizeRequest(query, get(aiModel), contexts, history)
-          : await ollamaAnswer(query, get(aiModel), contexts, history);
-        patch({ loading: false, ai: true, text: ans + note, hits: [] });
+        const ans = await answerAI(query, contexts, history, wantsSummary);
+        patch({ loading: false, ai: true, text: ans + note, hits: [], cloud: cloudTag() });
         return;
       } catch (e) {
         patch({ loading: false, ai: false, text: "", error: errMsg(e) });
@@ -332,8 +357,8 @@ async function sendMessageInner(query: string): Promise<void> {
         }
         if (summaries.length) {
           const contexts = summaries.map((s) => ({ text: s.summary, source: s.name }));
-          const ans = await ollamaAnswer(query, get(aiModel), contexts, history);
-          patch({ loading: false, ai: true, text: ans, hits: [] });
+          const ans = await answerAI(query, contexts, history);
+          patch({ loading: false, ai: true, text: ans, hits: [], cloud: cloudTag() });
           return;
         }
       } catch {
@@ -445,7 +470,7 @@ async function sendMessageInner(query: string): Promise<void> {
   }
 
   // 2) If AI is active, synthesize a grounded answer; else just show the chunks.
-  if (aiActive()) {
+  if (aiOrCloud()) {
     try {
       const topN = intent === "list" ? 14 : 8;
       // Small-to-big: search matched small children, but feed the LLM the larger
@@ -479,8 +504,8 @@ async function sendMessageInner(query: string): Promise<void> {
         intent === "list"
           ? `${query}\n\n(Liệt kê đầy đủ tất cả các mục tìm được trong nguồn, mỗi mục một dòng. Chỉ dùng thông tin có trong nguồn.)`
           : query;
-      const ans = await ollamaAnswer(framedQuery, get(aiModel), contexts, history);
-      patch({ loading: false, ai: true, text: ans });
+      const ans = await answerAI(framedQuery, contexts, history);
+      patch({ loading: false, ai: true, text: ans, cloud: cloudTag() });
     } catch (e) {
       // Ollama failed → fall back to grounded chunks only.
       patch({ loading: false, ai: false, text: "", error: errMsg(e) });
