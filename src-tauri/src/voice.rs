@@ -10,6 +10,7 @@ use base64::Engine;
 use serde::Serialize;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
@@ -142,6 +143,150 @@ pub fn transcribe(data_dir: &Path, pcm_b64: &str) -> Result<String, String> {
     Ok(clean_text(&text))
 }
 
+// ---- Step 4: long recordings (lectures, meetings) --------------------------
+
+/// Bias for lectures / meetings (punctuation + common academic words).
+const LONG_PROMPT: &str = "Bài giảng, cuộc họp bằng tiếng Việt, có dấu câu đầy đủ. Khái niệm, định nghĩa, ví dụ, kết luận, phân công.";
+/// Phrases whisper invents on silence / music (frequent on Vietnamese audio).
+const HALLUCINATIONS: &[&str] = &["subscribe", "đăng ký kênh", "ghiền mì gõ", "like và share", "cảm ơn các bạn đã theo dõi", "hẹn gặp lại các bạn trong những video"];
+/// Audio is fed in 2-minute pieces: progress + cancel stay responsive.
+const PIECE_SECS: u32 = 120;
+
+pub fn cancel_flag() -> &'static AtomicBool {
+    static C: AtomicBool = AtomicBool::new(false);
+    &C
+}
+
+pub struct Transcript {
+    pub text: String,
+    pub seconds: f64,
+    pub cancelled: bool,
+}
+
+/// Is this segment real speech worth keeping?
+pub fn keep_segment(text: &str, prev: &str) -> bool {
+    let t = text.trim();
+    let low = t.to_lowercase();
+    !t.is_empty() && t != prev.trim() && !HALLUCINATIONS.iter().any(|h| low.contains(h)) && t.chars().any(|c| c.is_alphanumeric())
+}
+
+pub fn rms(x: &[f32]) -> f32 {
+    if x.is_empty() {
+        return 0.0;
+    }
+    (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
+}
+
+/// Segments → paragraphs of ~45 s, each starting with its [mm:ss] time.
+pub struct Paragrapher {
+    pub out: String,
+    cur: String,
+    start: f64,
+}
+
+impl Paragrapher {
+    pub fn new() -> Self {
+        Paragrapher { out: String::new(), cur: String::new(), start: 0.0 }
+    }
+    pub fn push(&mut self, t0: f64, text: &str) {
+        if self.cur.is_empty() {
+            self.start = t0;
+        }
+        if !self.cur.is_empty() {
+            self.cur.push(' ');
+        }
+        self.cur.push_str(text.trim());
+        let long = t0 - self.start > 45.0 || self.cur.chars().count() > 600;
+        if long && self.cur.ends_with(['.', '?', '!', '…']) {
+            self.flush();
+        }
+    }
+    pub fn flush(&mut self) {
+        if !self.cur.is_empty() {
+            self.out.push_str(&format!("[{}] {}\n\n", crate::audio::fmt_ts(self.start), self.cur));
+            self.cur.clear();
+        }
+    }
+}
+
+/// Transcribe a whole recording (any length) into timestamped Vietnamese text.
+pub fn transcribe_file(data_dir: &Path, audio: &Path, progress: &dyn Fn(f64, f64)) -> Result<Transcript, String> {
+    let path = model_path(data_dir);
+    if !model_ok(&path) {
+        return Err("Chưa có mô hình giọng nói — tải trong Cài đặt (một lần, ~190 MB).".into());
+    }
+    cancel_flag().store(false, Ordering::SeqCst);
+    let total = crate::audio::duration_secs(audio).unwrap_or(0.0);
+    let mut slot = ctx_slot().lock().map_err(|_| "Bộ nhận giọng nói đang bận".to_string())?;
+    if slot.is_none() {
+        let ctx = WhisperContext::new_with_params(&path, WhisperContextParameters::default())
+            .map_err(|e| format!("Không mở được mô hình giọng nói: {e}"))?;
+        *slot = Some(ctx);
+    }
+    let ctx = slot.as_ref().unwrap();
+    let mut state = ctx.create_state().map_err(|e| e.to_string())?;
+    let threads = std::thread::available_parallelism().map(|n| n.get().min(8) as i32).unwrap_or(4);
+    let mut para = Paragrapher::new();
+    let mut offset = 0.0f64;
+    let mut prev = String::new();
+    let mut tail = String::new();
+    let mut err: Option<String> = None;
+    progress(0.0, total);
+    crate::audio::decode_stream(audio, PIECE_SECS, &mut |piece| {
+        if cancel_flag().load(Ordering::SeqCst) {
+            return false;
+        }
+        let secs = piece.len() as f64 / crate::audio::RATE as f64;
+        // Silence (breaks, pauses): skip — saves time and avoids invented text.
+        if rms(piece) >= 0.003 {
+            let prompt = if tail.is_empty() { LONG_PROMPT.to_string() } else { tail.clone() };
+            let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+            params.set_language(Some("vi"));
+            params.set_initial_prompt(&prompt);
+            params.set_n_threads(threads);
+            params.set_no_timestamps(false);
+            params.set_single_segment(false);
+            params.set_suppress_nst(true);
+            params.set_print_progress(false);
+            params.set_print_realtime(false);
+            params.set_print_special(false);
+            params.set_print_timestamps(false);
+            params.set_abort_callback_safe(|| cancel_flag().load(Ordering::SeqCst));
+            if let Err(e) = state.full(params, piece) {
+                if !cancel_flag().load(Ordering::SeqCst) {
+                    err = Some(format!("Nhận giọng nói lỗi: {e}"));
+                }
+                return false;
+            }
+            for seg in state.as_iter() {
+                let Ok(t) = seg.to_str_lossy() else { continue };
+                let t = clean_text(&t);
+                if keep_segment(&t, &prev) {
+                    para.push(offset + seg.start_timestamp() as f64 / 100.0, &t);
+                    prev = t;
+                }
+            }
+            tail = para_tail(&para, &prev);
+        }
+        offset += secs;
+        progress(offset, total.max(offset));
+        true
+    })?;
+    if let Some(e) = err {
+        return Err(e);
+    }
+    para.flush();
+    let cancelled = cancel_flag().load(Ordering::SeqCst);
+    Ok(Transcript { text: para.out.trim().to_string(), seconds: offset, cancelled })
+}
+
+/// Last ~200 characters said, as the prompt for the next piece (keeps names
+/// and terms consistent across pieces).
+fn para_tail(_p: &Paragrapher, prev: &str) -> String {
+    let chars: Vec<char> = prev.chars().collect();
+    chars[chars.len().saturating_sub(200)..].iter().collect()
+}
+
 /// Trim whisper artefacts: "[âm nhạc]", "(tiếng ồn)", trailing dots.
 pub fn clean_text(s: &str) -> String {
     let mut out = String::new();
@@ -168,6 +313,22 @@ mod tests {
         assert_eq!(f.len(), 3);
         assert!((f[0] + 1.0).abs() < 1e-6 && f[1] > 0.999 && f[2] == 0.0);
         assert_eq!(clean_text(" [Âm nhạc] nén pdf dưới 2 MB (tiếng ồn)... "), "nén pdf dưới 2 MB");
+    }
+
+    #[test]
+    fn long_recording_helpers() {
+        assert!(keep_segment("Hôm nay chúng ta học chương 3.", ""));
+        assert!(!keep_segment("Hãy subscribe cho kênh Ghiền Mì Gõ", ""));
+        assert!(!keep_segment("Chương 3", "Chương 3"), "repeat dropped");
+        assert!(!keep_segment(" ... ", ""));
+        assert_eq!(rms(&[0.0; 10]), 0.0);
+        let mut p = Paragrapher::new();
+        p.push(0.0, "Hôm nay học về cung cầu.");
+        p.push(30.0, "Cung là lượng hàng người bán muốn bán");
+        p.push(50.0, "ở mỗi mức giá.");
+        p.push(65.0, "Cầu thì ngược lại.");
+        p.flush();
+        assert_eq!(p.out, "[00:00] Hôm nay học về cung cầu. Cung là lượng hàng người bán muốn bán ở mỗi mức giá.\n\n[01:05] Cầu thì ngược lại.\n\n");
     }
 
     #[test]

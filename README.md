@@ -1281,3 +1281,16 @@ npm run tauri icon src-tauri/icons/source.png
 > + chống bịa với Ollama giả lập), `npm run test:work` 11/11, docread 25/25, intent 50/50, svelte-check,
 > Playwright (chọn loại không gian, việc nhanh, so sánh → lưu Word, soạn đơn → sửa → lưu, trích bảng → lưu
 > Excel), mở file Word/Excel bằng LibreOffice. Chưa đo với mô hình Ollama thật.
+
+> **AI LOCAL – bước 4: gói sinh viên.** Nút ⚡ Việc nhanh có thêm **Ghi âm** (`mic.ts` gửi PCM 16 kHz mỗi 4 giây
+> → `audio.rs` ghi WAV, header luôn hợp lệ nên lỡ tắt máy vẫn nghe được; có cả bản Lite), **Chép lời** (Full:
+> `voice.rs::transcribe_file` đọc .m4a/.mp3/.wav/.flac/.ogg bằng symphonia, chia đoạn 2 phút, bỏ im lặng, lọc câu
+> ảo giác kiểu "Hãy subscribe…", đoạn văn ~45 giây có mốc [mm:ss], hiện % + thời gian còn lại, dừng được; bản ghi
+> lưu cạnh file ghi âm và tự thêm vào phiên; có thể chép lời xong làm luôn đề cương hoặc biên bản), **Đề cương ôn
+> tập** (→ Word), **Thẻ ghi nhớ** (ôn kiểu Leitner 1–3–7–16 ngày trong `StudyPanel.svelte`, phím cách/1/2; lưu
+> Excel hoặc sao chép dán vào Quizlet) và **Trắc nghiệm** (A–D, giải thích + trang nguồn, chấm thang 10 kiểu
+> "7,5 điểm", đề Word đáp án ở cuối). Chống bịa: thẻ/câu hỏi phải trùng ≥ 50–60% từ với tài liệu, 4 lựa chọn
+> khác nhau. Verify: **54/54 test Rust** (ghi→đọc WAV, đổi tần số mẫu, đoạn văn có mốc giờ, thẻ/câu hỏi bám
+> nguồn), `npm run test:study` 11/11, work 11/11, docread 25/25, intent 50/50, svelte-check, giải mã m4a/mp3
+> thật, Playwright với micro giả (ghi → dừng → chép lời + đề cương, ôn thẻ, làm bài). Chưa thử Whisper/Ollama
+> thật và quyền micro trên Mac/Windows thật.

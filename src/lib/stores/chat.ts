@@ -18,6 +18,10 @@ export interface ChatMessage {
   doc?: { type: "docx" | "xlsx"; name: string; rows?: string[][]; text?: string };
   /** Step 3: exact differences between two versions. */
   changes?: Change[];
+  /** Step 4: a flashcard deck / quiz saved for this workspace. */
+  deck?: { id: string; cards: number; quiz: number };
+  /** Step 4: live progress text for long jobs (transcription). */
+  progress?: string;
 }
 
 export const messages = writable<ChatMessage[]>([]);
@@ -162,7 +166,17 @@ export function startTask(userText: string): (p: Partial<ChatMessage>) => void {
     { id: ++mid, role: "user", text: userText, hits: [], ai: false, loading: false, error: null },
     { id: botId, role: "assistant", text: "__task__", hits: [], ai: true, loading: true, error: null },
   ]);
-  return (p) => messages.update((m) => m.map((x) => (x.id === botId ? { ...x, ...p } : x)));
+  return (p) =>
+    messages.update((m) =>
+      m.map((x) => {
+        if (x.id !== botId) return x;
+        const y = { ...x, ...p };
+        // A finished task never shows its placeholder (an error must show as an error).
+        if (!y.loading && y.text === "__task__") y.text = "";
+        if (p.error) y.ai = false;
+        return y;
+      }),
+    );
 }
 
 // Extracted text per source, for whole-document answers (cleared on restart).

@@ -1,11 +1,12 @@
 // Local AI step 3: quick office actions. Each one shows up in the chat as a
 // question + an answer that can be saved as Word / Excel (Documents/BIZZTALK).
 import { get } from "svelte/store";
-import { ollamaSummarizeRequest, workDiff, workExplainChanges, workExtractTable, workDraft } from "../bridge";
+import { ollamaSummarizeRequest, workDiff, workExplainChanges, workExtractTable, workDraft, studyOutline, studyCards, studyQuiz, audioTranscribe, onTranscribeProgress, type Card, type QuizQ } from "../bridge";
 import { aiActive, aiModel } from "./settings";
-import { activeSessionKind } from "./session";
+import { activeSessionKind, activeSessionId, addDroppedPaths } from "./session";
+import { addDeck, newCards, cardsToRows, quizletText, quizToMarkdown } from "./study";
 import { startTask, loadTexts, condense, aiBusy } from "./chat";
-import { FULL_BUDGET, noTextReason } from "./docread";
+import { FULL_BUDGET, noTextReason, splitParts } from "./docread";
 import { roleHint, changeCount, draftTitle, tableToMarkdown, DRAFT_TEMPLATES } from "./work";
 
 export interface DocRef {
@@ -132,4 +133,111 @@ export function runDraft(kind: string, notes: string, docs: DocRef[]): Promise<v
       patch({ loading: false, error: errMsg(e) });
     }
   });
+}
+
+// ---- Step 4: study pack ------------------------------------------------------
+
+/** Material for study tools: all chosen files, split into ≤ 3 parts of ~11k
+ *  characters (each part is processed on its own so nothing is skipped). */
+async function material(docs: DocRef[]) {
+  const { ok, note } = await read(docs);
+  const all = ok.map((d) => (ok.length > 1 ? `=== ${d.name} ===\n${d.text}` : d.text)).join("\n\n");
+  return { parts: all ? splitParts(all, 11_000, 3) : [], note, title: docs.map((d) => stem(d.name)).join(", ") };
+}
+
+export function runOutline(docs: DocRef[]): Promise<void> {
+  return busy(async () => {
+    const patch = startTask(`🧭 Lập đề cương ôn tập: ${docs.map((d) => d.name).join(", ")}`);
+    try {
+      const { parts, note, title } = await material(docs);
+      if (!parts.length) return patch({ loading: false, ai: false, text: note || "Không đọc được tài liệu." });
+      const outs: string[] = [];
+      for (const [i, p] of parts.entries()) {
+        patch({ progress: parts.length > 1 ? `Đang đọc phần ${i + 1}/${parts.length}…` : undefined });
+        const o = await studyOutline(p, title, get(aiModel));
+        // Later parts continue the same outline: drop their own title line.
+        outs.push(i === 0 ? o : o.replace(/^#\s.*$/m, "").trim());
+      }
+      const text = outs.join("\n\n");
+      patch({ loading: false, progress: undefined, text: text + (note ? `\n\n— ${note}` : ""), doc: { type: "docx", name: `Đề cương ôn tập ${title}`, text } });
+    } catch (e) {
+      patch({ loading: false, progress: undefined, error: errMsg(e) });
+    }
+  });
+}
+
+/** Flashcards and/or quiz from the material, saved as a deck for review. */
+export function runStudy(docs: DocRef[], what: "cards" | "quiz", n: number): Promise<void> {
+  return busy(async () => {
+    const label = what === "cards" ? `🃏 Tạo ${n} thẻ ghi nhớ` : `✅ Soạn ${n} câu trắc nghiệm`;
+    const patch = startTask(`${label}: ${docs.map((d) => d.name).join(", ")}`);
+    try {
+      const { parts, note, title } = await material(docs);
+      if (!parts.length) return patch({ loading: false, ai: false, text: note || "Không đọc được tài liệu." });
+      const per = Math.max(3, Math.ceil(n / parts.length));
+      const cards: Card[] = [];
+      const quiz: QuizQ[] = [];
+      for (const [i, p] of parts.entries()) {
+        patch({ progress: parts.length > 1 ? `Đang soạn từ phần ${i + 1}/${parts.length}…` : undefined });
+        try {
+          if (what === "cards") cards.push(...(await studyCards(p, per, get(aiModel))));
+          else quiz.push(...(await studyQuiz(p, per, get(aiModel))));
+        } catch (e) {
+          if (parts.length === 1) throw e;
+        }
+      }
+      if (!cards.length && !quiz.length) throw new Error("Chưa tạo được nội dung ôn tập bám sát tài liệu.");
+      const c = cards.slice(0, n);
+      const q = quiz.slice(0, n);
+      const id = await addDeck({ sessionId: get(activeSessionId) ?? "", title, cards: newCards(c, Date.now()), quiz: q });
+      const text = what === "cards"
+        ? `Đã tạo ${c.length} thẻ ghi nhớ từ “${title}”. Bấm “Ôn ngay” — thẻ nào nhớ rồi sẽ hẹn ôn lại sau 1, 3, 7, 16 ngày (học ngắt quãng).`
+        : `Đã soạn ${q.length} câu trắc nghiệm từ “${title}”. Bấm “Làm bài” để tự kiểm tra, hoặc lưu Word để in (đáp án ở cuối).`;
+      patch({
+        loading: false,
+        progress: undefined,
+        text: text + (note ? `\n\n— ${note}` : ""),
+        deck: { id, cards: c.length, quiz: q.length },
+        doc: what === "cards"
+          ? { type: "xlsx", name: `Thẻ ghi nhớ ${title}`, rows: cardsToRows(c), text: quizletText(c) }
+          : { type: "docx", name: `Đề trắc nghiệm ${title}`, text: quizToMarkdown(q, title) },
+      });
+    } catch (e) {
+      patch({ loading: false, progress: undefined, error: errMsg(e) });
+    }
+  });
+}
+
+/** Full: recording → timestamped text, saved and added to this workspace. */
+export function runTranscribe(audio: { path: string; name: string }, then?: "outline" | "minutes"): Promise<void> {
+  return busy(async () => {
+    const patch = startTask(`🎙️ Chép lời ghi âm: ${audio.name}`);
+    const fmt = (s: number) => `${Math.floor(s / 60)} phút ${Math.round(s % 60)} giây`;
+    const t0 = Date.now();
+    const un = await onTranscribeProgress(({ done, total }) => {
+      const pct = total ? Math.min(99, Math.round((done / total) * 100)) : 0;
+      const el = (Date.now() - t0) / 1000;
+      const eta = done > 0 && total > done ? ((total - done) * el) / done : 0;
+      patch({ progress: `Đang chép lời: ${pct}% (${fmt(done)} / ${fmt(total)})${eta > 20 ? ` — còn khoảng ${Math.ceil(eta / 60)} phút` : ""}` });
+    });
+    try {
+      patch({ progress: "Đang mở mô hình giọng nói…" });
+      const r = await audioTranscribe(audio.path);
+      await addDroppedPaths([r.path]).catch(() => {});
+      const head = `${r.cancelled ? "Đã dừng giữa chừng — " : ""}Chép lời xong ${fmt(r.seconds)} ghi âm. Bản ghi đã lưu và thêm vào không gian này (hỏi đáp, tóm tắt, biên bản dùng được ngay).`;
+      patch({ loading: false, progress: undefined, ai: false, text: `${head}\n\n${r.text.slice(0, 3000)}${r.text.length > 3000 ? "\n…" : ""}` });
+      const doc = { path: r.path, name: r.path.split(/[\\/]/).pop() ?? "bản ghi.txt", kind: "document" };
+      if (then === "outline") await runOutlineInner(doc);
+      if (then === "minutes") await runDraft("bien_ban_hop", "Lập biên bản từ bản ghi cuộc họp đính kèm.", [doc]);
+    } catch (e) {
+      patch({ loading: false, progress: undefined, error: errMsg(e) });
+    } finally {
+      un();
+    }
+  });
+}
+
+function runOutlineInner(doc: DocRef): Promise<void> {
+  // busy() is re-entrant enough: aiBusy just stays true.
+  return runOutline([doc]);
 }

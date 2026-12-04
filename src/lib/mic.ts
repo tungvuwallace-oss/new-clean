@@ -93,3 +93,71 @@ export function pcm16Base64(x: Float32Array): string {
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(bin);
 }
+
+/** Long recording (lectures, meetings): every `everyMs` the new audio is
+ *  resampled to 16 kHz PCM16 and handed to `onChunk` (sent to disk by the
+ *  Rust side), so memory stays small however long it runs. */
+export interface LiveRecording {
+  stop(): Promise<void>;
+  seconds(): number;
+  /** 0..1 loudness of the last block, for a level meter. */
+  level(): number;
+  pause(on: boolean): void;
+}
+
+export async function startStreaming(onChunk: (b64: string) => Promise<unknown> | void, everyMs = 4000): Promise<LiveRecording> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+  });
+  const ctx = new AudioContext();
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  const rate = ctx.sampleRate;
+  let pending: Float32Array[] = [];
+  let total = 0;
+  let lvl = 0;
+  let paused = false;
+  proc.onaudioprocess = (e) => {
+    const d = e.inputBuffer.getChannelData(0);
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4) s += d[i] * d[i];
+    lvl = Math.min(1, Math.sqrt(s / (d.length / 4)) * 4);
+    if (paused) return;
+    pending.push(new Float32Array(d));
+    total += d.length;
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+  let chain: Promise<unknown> = Promise.resolve();
+  const flush = () => {
+    if (!pending.length) return chain;
+    const n = pending.reduce((a, c) => a + c.length, 0);
+    const all = new Float32Array(n);
+    let o = 0;
+    for (const c of pending) {
+      all.set(c, o);
+      o += c.length;
+    }
+    pending = [];
+    const b64 = pcm16Base64(resample(all, rate, 16000));
+    chain = chain.then(() => onChunk(b64));
+    return chain;
+  };
+  const timer = setInterval(() => void flush(), everyMs);
+  return {
+    seconds: () => total / rate,
+    level: () => lvl,
+    pause: (on) => {
+      paused = on;
+    },
+    async stop() {
+      clearInterval(timer);
+      proc.disconnect();
+      src.disconnect();
+      stream.getTracks().forEach((t) => t.stop());
+      await flush();
+      void ctx.close();
+    },
+  };
+}

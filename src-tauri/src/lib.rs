@@ -11,6 +11,7 @@ mod similar;
 mod tools;
 mod office;
 mod workdocs;
+mod audio;
 mod dossier;
 mod transfer;
 mod vault;
@@ -1644,6 +1645,115 @@ fn voice_transcribe(pcm: String, app: tauri::AppHandle) -> Result<String, String
         let _ = (app, pcm);
         Err("Bản Lite không có nhập giọng nói.".into())
     }
+}
+
+// ---- Local AI step 4: recordings + study pack -------------------------------
+
+fn recordings_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
+    app.path().document_dir().unwrap_or_else(|_| std::env::temp_dir()).join("BIZZTALK").join("Ghi âm")
+}
+
+/// Start recording the microphone to Documents/BIZZTALK/Ghi âm/<name>.wav.
+#[tauri::command(async)]
+fn audio_rec_start(name: String, app: tauri::AppHandle) -> Result<String, String> {
+    let mut g = audio::recorder().lock().map_err(|e| e.to_string())?;
+    if g.is_some() {
+        return Err("Đang ghi âm rồi.".into());
+    }
+    let wanted = recordings_dir(&app).join(format!("{}.wav", workdocs::safe_file_name(&name)));
+    let r = audio::Recorder::start(&wanted)?;
+    let p = r.path().to_string_lossy().to_string();
+    *g = Some(r);
+    Ok(p)
+}
+
+/// Append base64 PCM16 @16 kHz; returns seconds recorded so far.
+#[tauri::command(async)]
+fn audio_rec_append(pcm: String) -> Result<f64, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(pcm).map_err(|_| "Dữ liệu âm thanh không hợp lệ".to_string())?;
+    let mut g = audio::recorder().lock().map_err(|e| e.to_string())?;
+    g.as_mut().ok_or("Chưa bắt đầu ghi âm")?.append(&bytes)
+}
+
+#[derive(Serialize)]
+struct RecDone {
+    path: String,
+    seconds: f64,
+}
+
+#[tauri::command(async)]
+fn audio_rec_stop() -> Result<RecDone, String> {
+    let r = audio::recorder().lock().map_err(|e| e.to_string())?.take().ok_or("Chưa bắt đầu ghi âm")?;
+    let (p, seconds) = r.finish()?;
+    Ok(RecDone { path: p.to_string_lossy().to_string(), seconds })
+}
+
+#[derive(Serialize)]
+struct TranscriptDto {
+    path: String,
+    text: String,
+    seconds: f64,
+    cancelled: bool,
+}
+
+/// Full: transcribe a recording (progress on "transcribe-progress"); the text
+/// is saved next to the recordings as "<name> - bản ghi.txt".
+#[tauri::command(async)]
+fn audio_transcribe(path: String, app: tauri::AppHandle) -> Result<TranscriptDto, String> {
+    #[cfg(feature = "ai")]
+    {
+        use tauri::Emitter;
+        let d = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let a = app.clone();
+        let src = std::path::PathBuf::from(&path);
+        let t = voice::transcribe_file(&d, &src, &move |done, total| {
+            let _ = a.emit("transcribe-progress", serde_json::json!({ "done": done, "total": total }));
+        })?;
+        if t.text.trim().is_empty() {
+            return Err(if t.cancelled { "Đã dừng chép lời.".into() } else { "Không nghe được lời nói nào trong file này.".into() });
+        }
+        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Ghi am".into());
+        let out = recordings_dir(&app).join(format!("{stem} - bản ghi.txt"));
+        std::fs::create_dir_all(out.parent().unwrap()).map_err(|e| e.to_string())?;
+        let body = format!(
+            "BẢN GHI: {}\nThời lượng: {}{}\n(Chép lời tự động trên máy — có thể sai tên riêng, thuật ngữ; đối chiếu file ghi âm khi cần.)\n\n{}\n",
+            src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+            audio::fmt_ts(t.seconds),
+            if t.cancelled { " (dừng giữa chừng)" } else { "" },
+            t.text
+        );
+        let tmp = tools::temp_for(&out);
+        std::fs::write(&tmp, &body).map_err(|e| e.to_string())?;
+        let saved = tools::commit(&tmp, &out).map_err(|e| e.to_string())?;
+        return Ok(TranscriptDto { path: saved.to_string_lossy().to_string(), text: t.text, seconds: t.seconds, cancelled: t.cancelled });
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = (path, app);
+        Err("Chép lời ghi âm có ở bản Full (chạy AI trên máy).".into())
+    }
+}
+
+#[tauri::command]
+fn audio_transcribe_cancel() {
+    #[cfg(feature = "ai")]
+    voice::cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command(async)]
+fn study_outline(text: String, title: String, model: String) -> Result<String, String> {
+    llm::study_outline(&text, &title, &model)
+}
+
+#[tauri::command(async)]
+fn study_cards(text: String, n: usize, model: String) -> Result<Vec<llm::Card>, String> {
+    llm::study_cards(&text, n, &model)
+}
+
+#[tauri::command(async)]
+fn study_quiz(text: String, n: usize, model: String) -> Result<Vec<llm::QuizQ>, String> {
+    llm::study_quiz(&text, n, &model)
 }
 
 /// Quick file search (names) across the home folder; index builds in the background.
@@ -3673,6 +3783,14 @@ pub fn run() {
             ollama_summarize_request,
             ollama_profile,
             work_diff,
+            audio_rec_start,
+            audio_rec_append,
+            audio_rec_stop,
+            audio_transcribe,
+            audio_transcribe_cancel,
+            study_outline,
+            study_cards,
+            study_quiz,
             work_explain_changes,
             work_extract_table,
             work_draft,

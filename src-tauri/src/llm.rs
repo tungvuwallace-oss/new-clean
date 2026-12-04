@@ -523,6 +523,174 @@ VĂN BẢN:"
     Ok(out.trim_start_matches("```markdown").trim_start_matches("```").trim_end_matches("```").trim().to_string())
 }
 
+// ---- Local AI step 4: study pack -------------------------------------------
+
+/// Share of a phrase's meaningful words (≥ 3 letters, accent-folded) found in the source.
+pub fn grounding(phrase: &str, source_folded: &str) -> f32 {
+    let words: Vec<String> = crate::vault::plain(phrase).split_whitespace().filter(|w| w.chars().count() >= 3).map(String::from).collect();
+    if words.is_empty() {
+        return 1.0;
+    }
+    words.iter().filter(|w| source_folded.contains(w.as_str())).count() as f32 / words.len() as f32
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Card {
+    pub front: String,
+    pub back: String,
+    /// "Trang 3" / "05:12" when the model could tell.
+    pub source: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct QuizQ {
+    pub question: String,
+    pub options: Vec<String>,
+    /// 0..=3
+    pub answer: usize,
+    pub explain: String,
+    pub source: String,
+}
+
+fn s_of(v: &serde_json::Value, clip: usize) -> String {
+    match v {
+        serde_json::Value::String(s) => s.trim().chars().take(clip).collect(),
+        serde_json::Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// Keep cards whose answer really comes from the material (no invented facts).
+pub fn cards_from_json(v: &serde_json::Value, source: &str) -> Vec<Card> {
+    let folded = crate::vault::plain(source);
+    let mut out: Vec<Card> = Vec::new();
+    for c in v["cards"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let front = s_of(&c["front"], 240);
+        let back = s_of(&c["back"], 400);
+        if front.is_empty() || back.is_empty() || grounding(&back, &folded) < 0.6 {
+            continue;
+        }
+        if out.iter().any(|o| crate::vault::plain(&o.front) == crate::vault::plain(&front)) {
+            continue;
+        }
+        out.push(Card { front, back, source: s_of(&c["source"], 30) });
+    }
+    out
+}
+
+/// Keep well-formed questions: 4 distinct options, a valid answer that the
+/// material supports.
+pub fn quiz_from_json(v: &serde_json::Value, source: &str) -> Vec<QuizQ> {
+    let folded = crate::vault::plain(source);
+    let mut out = Vec::new();
+    for q in v["questions"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
+        let question = s_of(&q["question"], 400);
+        let options: Vec<String> = q["options"]
+            .as_array()
+            .map(|a| a.iter().map(|o| {
+                // Drop "A. " / "B) " prefixes the model sometimes adds.
+                let t = s_of(o, 200);
+                let b = t.as_bytes();
+                if b.len() > 3 && b[0].is_ascii_alphabetic() && (b[1] == b'.' || b[1] == b')') && b[2] == b' ' { t[3..].to_string() } else { t }
+            }).collect())
+            .unwrap_or_default();
+        let answer = match &q["answer"] {
+            serde_json::Value::Number(n) => n.as_u64().map(|n| n as usize),
+            serde_json::Value::String(s) => s.trim().chars().next().and_then(|c| "ABCDabcd".find(c)).map(|i| i % 4),
+            _ => None,
+        };
+        let distinct = {
+            let mut k: Vec<String> = options.iter().map(|o| crate::vault::plain(o)).collect();
+            k.sort();
+            k.dedup();
+            k.len() == 4
+        };
+        let Some(answer) = answer.filter(|a| *a < 4) else { continue };
+        if question.is_empty() || options.len() != 4 || !distinct || options.iter().any(|o| o.is_empty()) {
+            continue;
+        }
+        let support = format!("{} {}", options[answer], s_of(&q["explain"], 400));
+        if grounding(&support, &folded) < 0.5 {
+            continue;
+        }
+        out.push(QuizQ { question, options, answer, explain: s_of(&q["explain"], 400), source: s_of(&q["source"], 30) });
+    }
+    out
+}
+
+pub fn study_outline(text: &str, title: &str, model: &str) -> Result<String, String> {
+    study_outline_at(BASE, text, title, model)
+}
+
+fn study_outline_at(base: &str, text: &str, title: &str, model: &str) -> Result<String, String> {
+    let clipped: String = text.chars().take(14_000).collect();
+    let prompt = format!(
+        "Lập ĐỀ CƯƠNG ÔN TẬP bằng tiếng Việt cho học liệu \"{title}\" dưới đây (giáo trình, bài giảng hoặc bản ghi bài giảng).
+Định dạng:
+# ĐỀ CƯƠNG ÔN TẬP: <tên chủ đề>
+## I. <phần lớn>
+- **<khái niệm>**: <định nghĩa ngắn gọn, đúng như học liệu>
+- <ý chính, công thức, ví dụ>
+(tiếp ## II., ## III. … theo đúng trình tự học liệu)
+## Câu hỏi tự kiểm tra
+- <3-5 câu hỏi mở>
+Quy tắc: CHỈ dùng nội dung trong học liệu, không thêm kiến thức ngoài; giữ đúng thuật ngữ; ghi (Trang n) hoặc [mm:ss] sau ý quan trọng nếu học liệu có mốc đó.
+
+HỌC LIỆU:
+{clipped}"
+    );
+    let out = generate_at(base, model, &prompt, false, 0.1)?;
+    Ok(out.trim_start_matches("```markdown").trim_start_matches("```").trim_end_matches("```").trim().to_string())
+}
+
+pub fn study_cards(text: &str, n: usize, model: &str) -> Result<Vec<Card>, String> {
+    study_cards_at(BASE, text, n, model)
+}
+
+fn study_cards_at(base: &str, text: &str, n: usize, model: &str) -> Result<Vec<Card>, String> {
+    let clipped: String = text.chars().take(12_000).collect();
+    let n = n.clamp(3, 30);
+    let prompt = format!(
+        "Từ học liệu dưới đây, tạo {n} THẺ GHI NHỚ (flashcard) bằng tiếng Việt để ôn thi.
+Trả về DUY NHẤT JSON: {{\"cards\": [{{\"front\": <câu hỏi hoặc thuật ngữ ngắn>, \"back\": <câu trả lời/định nghĩa ngắn, chép sát học liệu>, \"source\": <\"Trang n\" hoặc \"mm:ss\" nếu có, ngược lại \"\">}}]}}
+Ưu tiên: khái niệm, định nghĩa, công thức, mốc thời gian, phân loại, nguyên nhân – kết quả. Mặt sau tối đa 2 câu. CHỈ dùng nội dung trong học liệu.
+
+HỌC LIỆU:
+{clipped}"
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.2)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    let cards = cards_from_json(&v, text);
+    if cards.is_empty() {
+        return Err("Chưa tạo được thẻ nào bám sát học liệu — thử với phần tài liệu khác.".into());
+    }
+    Ok(cards)
+}
+
+pub fn study_quiz(text: &str, n: usize, model: &str) -> Result<Vec<QuizQ>, String> {
+    study_quiz_at(BASE, text, n, model)
+}
+
+fn study_quiz_at(base: &str, text: &str, n: usize, model: &str) -> Result<Vec<QuizQ>, String> {
+    let clipped: String = text.chars().take(12_000).collect();
+    let n = n.clamp(3, 30);
+    let prompt = format!(
+        "Từ học liệu dưới đây, soạn {n} câu hỏi TRẮC NGHIỆM 4 lựa chọn (A, B, C, D) bằng tiếng Việt, kiểu đề thi đại học/học phần.
+Trả về DUY NHẤT JSON: {{\"questions\": [{{\"question\": <câu hỏi>, \"options\": [<4 phương án, không ghi chữ A/B/C/D>], \"answer\": <0-3 là vị trí đáp án đúng>, \"explain\": <giải thích ngắn vì sao đúng, dựa vào học liệu>, \"source\": <\"Trang n\" hoặc \"mm:ss\" nếu có>}}]}}
+Quy tắc: chỉ MỘT đáp án đúng, có trong học liệu; phương án sai phải hợp lý (cùng loại), không đùa cợt; trộn vị trí đáp án đúng; không hỏi chi tiết vụn vặt.
+
+HỌC LIỆU:
+{clipped}"
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.2)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    let qs = quiz_from_json(&v, text);
+    if qs.is_empty() {
+        return Err("Chưa soạn được câu hỏi nào bám sát học liệu — thử với phần tài liệu khác.".into());
+    }
+    Ok(qs)
+}
+
 /// Name a topic cluster in 2-4 words, grounded in the file names + summaries.
 /// Returns a short Vietnamese label like "Hồ sơ visa Nhật" or "Tờ khai thuế".
 pub fn label_topic(context: &str, model: &str) -> Result<String, String> {
@@ -748,7 +916,6 @@ mod tests {
         });
         (base, h)
     }
-    use std::io::Read;
 
     #[test]
     fn whole_document_prompts_are_grounded_and_deterministic() {
@@ -837,5 +1004,29 @@ mod tests {
         assert!(seen[2]["prompt"].as_str().unwrap().contains("cu.pdf"));
         let p = seen[3]["prompt"].as_str().unwrap();
         assert!(p.contains("ĐƠN XIN NGHỈ PHÉP") && p.contains("nghỉ 3 ngày") && p.contains("không bịa"));
+    }
+
+    #[test]
+    fn study_pack_is_grounded() {
+        let src = "Chương 2. Cung và cầu\nCầu là số lượng hàng hoá người mua muốn mua ở mỗi mức giá.\nKhi giá tăng, lượng cầu giảm (luật cầu).\nĐiểm cân bằng là nơi cung bằng cầu.";
+        let (base, h) = fake_ollama(vec![
+            r#"{"cards":[{"front":"Cầu là gì?","back":"Số lượng hàng hoá người mua muốn mua ở mỗi mức giá","source":"Trang 2"},{"front":"cầu là gì?","back":"trùng lặp người mua muốn mua"},{"front":"GDP là gì?","back":"Tổng sản phẩm quốc nội tính theo năm tài chính"}]}"#,
+            r#"{"questions":[{"question":"Theo luật cầu, khi giá tăng thì?","options":["A. Lượng cầu giảm","B. Lượng cầu tăng","C. Cung giảm","D. Không đổi"],"answer":"A","explain":"Khi giá tăng, lượng cầu giảm."},{"question":"Trùng phương án?","options":["x","x","y","z"],"answer":0,"explain":""},{"question":"Lạm phát mục tiêu?","options":["Bốn phần trăm năm nay","Hai","Ba","Năm"],"answer":0,"explain":"Ngân hàng trung ương đặt mục tiêu"}]}"#,
+            "```markdown\n# ĐỀ CƯƠNG ÔN TẬP: Cung và cầu\n## I. Cầu\n```",
+        ]);
+        let cards = study_cards_at(&base, src, 10, "m").unwrap();
+        assert_eq!(cards.len(), 1, "duplicate + invented card dropped: {cards:?}");
+        assert_eq!(cards[0].source, "Trang 2");
+        let qs = study_quiz_at(&base, src, 5, "m").unwrap();
+        assert_eq!(qs.len(), 1, "malformed + ungrounded dropped: {qs:?}");
+        assert_eq!(qs[0].options[0], "Lượng cầu giảm", "letter prefix removed");
+        assert_eq!(qs[0].answer, 0);
+        let o = study_outline_at(&base, src, "Kinh tế vi mô", "m").unwrap();
+        assert!(o.starts_with("# ĐỀ CƯƠNG ÔN TẬP") && !o.contains("```"));
+        let seen = h.join().unwrap();
+        assert_eq!(seen[0]["format"], "json");
+        assert!(seen[0]["prompt"].as_str().unwrap().contains("10 THẺ GHI NHỚ"));
+        assert!(seen[2]["prompt"].as_str().unwrap().contains("Kinh tế vi mô"));
+        assert!(grounding("hoàn toàn không liên quan", &crate::vault::plain(src)) < 0.3);
     }
 }

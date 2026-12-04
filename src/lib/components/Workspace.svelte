@@ -6,6 +6,9 @@
   import { workExportDocx, workExportXlsx, openFilePath, revealInFileManager } from "../bridge";
   import type { ChatMessage } from "../stores/chat";
   import QuickActions from "./QuickActions.svelte";
+  import StudyPanel from "./StudyPanel.svelte";
+  import { studyOpen, loadDecks } from "../stores/study";
+  import { rec, pauseRec, stopRec, fmtClock } from "../stores/recording";
   import { messages, sendMessage, clearChat, loadSessionChat, runCompare, searchTarget } from "../stores/chat";
   import { ollama, aiEnabled, aiModel } from "../stores/settings";
   import { ollamaSuggest, type SearchHit } from "../bridge";
@@ -17,6 +20,7 @@
   let scroller = $state<HTMLElement | null>(null);
   let comparing = $state(false);
   let showQA = $state(false);
+  let qaStart = $state<"ghi_am" | null>(null);
   // Step 3: saved files / edited drafts, per message id.
   let saved = $state<Record<number, string>>({});
   let saveErr = $state<Record<number, string>>({});
@@ -34,6 +38,11 @@
     } catch (e) {
       saveErr = { ...saveErr, [m.id]: String(e) };
     }
+  }
+  void loadDecks();
+  let copied = $state<number | null>(null);
+  function copyQuizlet(m: ChatMessage) {
+    void navigator.clipboard?.writeText(m.doc?.text ?? "").then(() => (copied = m.id)).catch(() => {});
   }
   function copyText(m: ChatMessage) {
     void navigator.clipboard?.writeText(plainDraft(edits[m.id] ?? m.doc?.text ?? m.text)).catch(() => {});
@@ -176,6 +185,12 @@
       </div>
       {#if m.doc.rows.length > 41}<p class="thinking">Hiện 40 dòng đầu — file Excel có đủ {m.doc.rows.length - 1} dòng.</p>{/if}
     {/if}
+    {#if m.deck && !m.loading}
+      <div class="doc-actions">
+        {#if m.deck.cards}<button class="doc-btn primary big" onclick={() => studyOpen.set({ deckId: m.deck!.id, mode: "cards" })}>🃏 Ôn ngay ({m.deck.cards} thẻ)</button>{/if}
+        {#if m.deck.quiz}<button class="doc-btn primary big" onclick={() => studyOpen.set({ deckId: m.deck!.id, mode: "quiz" })}>✅ Làm bài ({m.deck.quiz} câu)</button>{/if}
+      </div>
+    {/if}
     {#if m.doc && !m.loading}
       {#if m.doc.type === "docx" && !m.changes && editing[m.id]}
         <p class="thinking">Dòng bắt đầu bằng “#” là tên văn bản (in đậm, căn giữa), “##” là đề mục, “- ” là gạch đầu dòng.</p>
@@ -183,6 +198,9 @@
       {/if}
       <div class="doc-actions">
         <button class="doc-btn primary" onclick={() => saveDoc(m)}>{m.doc.type === "xlsx" ? "💾 Lưu Excel" : "💾 Lưu Word"}</button>
+        {#if m.doc.type === "xlsx" && m.doc.text}
+          <button class="doc-btn" onclick={() => copyQuizlet(m)}>📋 {copied === m.id ? "Đã chép — dán vào Quizlet/Anki" : "Sao chép cho Quizlet"}</button>
+        {/if}
         {#if m.doc.type === "docx" && !m.changes}
           <button class="doc-btn" onclick={() => { if (edits[m.id] === undefined) edits[m.id] = m.doc?.text ?? m.text; editing = { ...editing, [m.id]: !editing[m.id] }; }}>✏️ {editing[m.id] ? "Xong" : "Sửa trước khi lưu"}</button>
           <button class="doc-btn" onclick={() => copyText(m)}>📋 Sao chép</button>
@@ -244,6 +262,8 @@
                   <p class="answer plain">{m.text}</p>
                   {@render taskResult(m)}
                   <p class="thinking">AI đang giải thích các thay đổi…</p>
+                {:else if m.progress}
+                  <p class="thinking">{m.progress}</p>
                 {:else if m.text === "__task__"}
                   <p class="thinking">Đang xử lý — máy đang đọc tài liệu và viết, có thể mất 1–2 phút…</p>
                 {:else if m.text.startsWith("__overview_progress__")}
@@ -301,8 +321,16 @@
 
   {#if hasSources}
   <div class="composer">
+    {#if $rec.on}
+      <div class="recbar">
+        <span class="recdot" class:paused={$rec.paused}></span>
+        <span>{$rec.paused ? "Tạm dừng" : "Đang ghi âm"} “{$rec.name}” · <b>{fmtClock($rec.secs)}</b></span>
+        <button class="doc-btn" onclick={() => pauseRec(!$rec.paused)}>{$rec.paused ? "▶ Ghi tiếp" : "⏸ Tạm dừng"}</button>
+        <button class="doc-btn stop" onclick={async () => { await stopRec(); showQA = false; qaStart = "ghi_am"; setTimeout(() => (showQA = true)); }}>⏹ Dừng và lưu</button>
+      </div>
+    {/if}
     {#if showQA}
-      <QuickActions {aiOn} onClose={() => (showQA = false)} />
+      <QuickActions {aiOn} start={qaStart} onClose={() => { showQA = false; qaStart = null; }} />
     {/if}
     {#if comparing}
       <div class="cmp">
@@ -348,6 +376,7 @@
   </div>
   {/if}
 </section>
+<StudyPanel />
 
 <style>
   .chat {
@@ -382,6 +411,13 @@
   .saved { font-size: 13.5px; color: var(--ink-soft); }
   .mono { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; }
   .doc-btn { min-height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-size: 14px; }
+  .recbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 10px; border-radius: 14px; background: rgba(229, 72, 77, 0.12); border: 1px solid rgba(229, 72, 77, 0.4); font-size: 14.5px; color: var(--ink); }
+  .recbar > span:nth-child(2) { flex: 1; }
+  .recdot { width: 12px; height: 12px; border-radius: 50%; background: #e5484d; animation: recblink 1.2s infinite; }
+  .recdot.paused { animation: none; background: var(--ink-faint); }
+  @keyframes recblink { 50% { opacity: 0.25; } }
+  .doc-btn.stop { background: #e5484d; border-color: #e5484d; color: #fff; font-weight: 700; }
+  .doc-btn.big { min-height: 46px; font-size: 15.5px; }
   .doc-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 
   .hero {

@@ -301,11 +301,15 @@ pub fn write_docx(path: &Path, text: &str) -> Result<PathBuf, String> {
 /// safe for Windows; existing files are never overwritten.
 pub fn export_path(docs_dir: Option<PathBuf>, name: &str, ext: &str) -> PathBuf {
     let base = docs_dir.unwrap_or_else(std::env::temp_dir).join("BIZZTALK");
+    base.join(format!("{}.{ext}", safe_file_name(name)))
+}
+
+/// A file name that is valid on Windows and macOS (no \\ / : * ? " < > |).
+pub fn safe_file_name(name: &str) -> String {
     let clean: String = name.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { ' ' } else { c }).collect();
     let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
     let clean: String = clean.chars().take(80).collect();
-    let clean = if clean.is_empty() { "Tai lieu".to_string() } else { clean };
-    base.join(format!("{clean}.{ext}"))
+    if clean.is_empty() { "Tai lieu".to_string() } else { clean }
 }
 
 // ---------------------------------------------------------------------------

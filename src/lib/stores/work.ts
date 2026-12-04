@@ -2,7 +2,7 @@
 // npm run test:work). Task runners live in worktasks.ts.
 
 export type WsKind = "chung" | "mon_hoc" | "luan_an" | "du_an" | "van_phong";
-export type ActionId = "tom_tat" | "trich_bang" | "so_sanh" | "bien_ban" | "soan_van_ban";
+export type ActionId = "tom_tat" | "trich_bang" | "so_sanh" | "bien_ban" | "soan_van_ban" | "ghi_am" | "chep_loi" | "dan_y" | "the_nho" | "trac_nghiem";
 
 export const WS_KINDS: { id: WsKind; icon: string; label: string; hint: string }[] = [
   { id: "chung", icon: "📁", label: "Chung", hint: "Tài liệu cá nhân, giấy tờ gia đình" },
@@ -34,17 +34,23 @@ export const ACTIONS: Record<ActionId, { icon: string; label: string; desc: stri
   so_sanh: { icon: "🔍", label: "So sánh 2 bản", desc: "Hợp đồng/văn bản sửa những điều gì", ai: false },
   bien_ban: { icon: "🗒️", label: "Biên bản họp", desc: "Từ ghi chú hoặc bản ghi cuộc họp", ai: true },
   soan_van_ban: { icon: "✉️", label: "Soạn văn bản", desc: "Đơn, công văn, email, tờ trình…", ai: true },
+  ghi_am: { icon: "🔴", label: "Ghi âm", desc: "Bài giảng, cuộc họp — lưu ngay vào máy", ai: false },
+  chep_loi: { icon: "🎙️", label: "Chép lời ghi âm", desc: "File ghi âm thành chữ, có mốc thời gian", ai: true },
+  dan_y: { icon: "🧭", label: "Đề cương ôn tập", desc: "Dàn ý, khái niệm, câu hỏi tự kiểm tra", ai: true },
+  the_nho: { icon: "🃏", label: "Thẻ ghi nhớ", desc: "Flashcard ôn ngắt quãng, xuất Quizlet", ai: true },
+  trac_nghiem: { icon: "✅", label: "Câu hỏi trắc nghiệm", desc: "Tự kiểm tra, chấm điểm thang 10", ai: true },
 };
 
 /** Quick actions in the order that suits the workspace. */
 export function actionsFor(kind: string, aiOn: boolean): ActionId[] {
   const order: Record<string, ActionId[]> = {
-    van_phong: ["soan_van_ban", "bien_ban", "so_sanh", "trich_bang", "tom_tat"],
-    du_an: ["bien_ban", "tom_tat", "trich_bang", "so_sanh", "soan_van_ban"],
-    mon_hoc: ["tom_tat", "trich_bang", "so_sanh", "soan_van_ban", "bien_ban"],
-    luan_an: ["tom_tat", "trich_bang", "so_sanh", "soan_van_ban", "bien_ban"],
+    van_phong: ["soan_van_ban", "bien_ban", "ghi_am", "chep_loi", "so_sanh", "trich_bang", "tom_tat"],
+    du_an: ["bien_ban", "ghi_am", "chep_loi", "tom_tat", "trich_bang", "so_sanh", "soan_van_ban"],
+    mon_hoc: ["ghi_am", "chep_loi", "dan_y", "the_nho", "trac_nghiem", "tom_tat", "trich_bang", "so_sanh"],
+    luan_an: ["tom_tat", "dan_y", "trich_bang", "the_nho", "so_sanh", "ghi_am", "chep_loi", "soan_van_ban"],
   };
-  return (order[kind] ?? ["tom_tat", "soan_van_ban", "so_sanh", "trich_bang", "bien_ban"]).filter((a) => aiOn || !ACTIONS[a].ai);
+  const all: ActionId[] = ["tom_tat", "ghi_am", "chep_loi", "soan_van_ban", "so_sanh", "trich_bang", "dan_y", "the_nho", "trac_nghiem", "bien_ban"];
+  return (order[kind] ?? all).filter((a) => aiOn || !ACTIONS[a].ai);
 }
 
 /** Templates offered by "Soạn văn bản" (ids match llm::DRAFT_KINDS). */

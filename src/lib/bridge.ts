@@ -1365,3 +1365,36 @@ export async function workExportDocx(name: string, text: string): Promise<string
 export async function workExportXlsx(name: string, rows: string[][]): Promise<string> {
   return await invoke<string>("work_export_xlsx", { name, rows });
 }
+
+// ---- Local AI step 4: recordings + study pack ------------------------------
+
+export const audioRecStart = (name: string) => tool<string>("audio_rec_start", { name }, () => `/Users/mac/Documents/BIZZTALK/Ghi âm/${name}.wav`);
+export const audioRecAppend = (pcm: string) => tool<number>("audio_rec_append", { pcm }, () => 0);
+export const audioRecStop = () => tool<{ path: string; seconds: number }>("audio_rec_stop", {}, () => ({ path: "/Users/mac/Documents/BIZZTALK/Ghi âm/Bai giang.wav", seconds: 12 }));
+export interface TranscriptResult { path: string; text: string; seconds: number; cancelled: boolean }
+export async function audioTranscribe(path: string): Promise<TranscriptResult> {
+  return await invoke<TranscriptResult>("audio_transcribe", { path });
+}
+export async function audioTranscribeCancel(): Promise<void> {
+  await invoke("audio_transcribe_cancel").catch(() => {});
+}
+export async function onTranscribeProgress(cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<{ done: number; total: number }>("transcribe-progress", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
+export interface Card { front: string; back: string; source: string }
+export interface QuizQ { question: string; options: string[]; answer: number; explain: string; source: string }
+
+export async function studyOutline(text: string, title: string, model: string): Promise<string> {
+  return await invoke<string>("study_outline", { text, title, model });
+}
+export async function studyCards(text: string, n: number, model: string): Promise<Card[]> {
+  return await invoke<Card[]>("study_cards", { text, n, model });
+}
+export async function studyQuiz(text: string, n: number, model: string): Promise<QuizQ[]> {
+  return await invoke<QuizQ[]>("study_quiz", { text, n, model });
+}
