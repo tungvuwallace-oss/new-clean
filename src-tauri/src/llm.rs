@@ -378,7 +378,7 @@ TÀI LIỆU:
 
 // ---- Local AI step 3: office work ----------------------------------------
 
-fn generate_at(base: &str, model: &str, prompt: &str, json: bool, temperature: f32) -> Result<String, String> {
+pub(crate) fn generate_at(base: &str, model: &str, prompt: &str, json: bool, temperature: f32) -> Result<String, String> {
     let mut req = serde_json::json!({
         "model": model, "prompt": prompt, "stream": false,
         "options": { "temperature": temperature, "seed": 7, "num_ctx": ctx_window(prompt) }

@@ -16,7 +16,8 @@
     "test:work": "node --experimental-strip-types src/lib/work.test.mjs",
     "test:study": "node --experimental-strip-types src/lib/study.test.mjs",
     "test:cite": "node --experimental-strip-types src/lib/cite.test.mjs",
-    "test:models": "node --experimental-strip-types src/lib/models.test.mjs"
+    "test:models": "node --experimental-strip-types src/lib/models.test.mjs",
+    "eval": "cd src-tauri && cargo test --no-default-features --lib eval_ -- --nocapture"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",

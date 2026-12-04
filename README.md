@@ -1327,3 +1327,10 @@ npm run tauri icon src-tauri/icons/source.png
 > chỉ hiện đoạn trích trên máy. Câu trả lời ghi rõ “đã gửi lên mạng theo đồng ý của bạn”. Verify: **66 test Rust**,
 > `npm run test:models` 7/7, các bộ test khác, svelte-check, Playwright (cài đặt mô hình, lưu khoá, từ chối rồi đồng
 > ý gửi). Chưa thử với Ollama đọc ảnh thật và nhà cung cấp thật.
+
+> **AI LOCAL – bộ đo chất lượng** (`eval/`, `src-tauri/src/eval.rs`): 12 tài liệu mẫu tự soạn và 93 câu hỏi tiếng
+> Việt chia 7 loại (đúng từ, không dấu, diễn đạt khác, con số, viết tắt, hỏi tiếng Việt về tài liệu tiếng Anh, câu
+> không có trong tài liệu). `npm run eval` đo tìm kiếm từ khoá và ghi `eval/ket-qua/tim-kiem-tu-khoa.md`: đúng đoạn
+> ở hạng 1 89%, top 5 97%, MRR 0,91; yếu nhất là hỏi tiếng Việt về tài liệu tiếng Anh (25% — cần vector) và câu
+> “bao nhiêu phần trăm”. Test chặn nếu top 5 tụt dưới 92%. Bản Full: `eval_search_vector` (từ khoá + vector) và
+> `eval_answers` (AI trả lời đúng ý, biết từ chối, không bịa số) chạy trên máy có mô hình; chưa chạy ở đây.

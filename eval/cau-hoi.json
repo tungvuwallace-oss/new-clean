@@ -1,0 +1,1341 @@
+[
+ {
+  "id": 1,
+  "hoi": "Giá thuê nhà mỗi tháng là bao nhiêu?",
+  "loai": "dung-tu",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "8.000.000"
+  ],
+  "dap_an": [
+   [
+    "8.000.000",
+    "8 triệu",
+    "tám triệu"
+   ]
+  ]
+ },
+ {
+  "id": 2,
+  "hoi": "tien dat coc la bao nhieu",
+  "loai": "khong-dau",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "16.000.000"
+  ],
+  "dap_an": [
+   [
+    "16.000.000",
+    "16 triệu"
+   ]
+  ]
+ },
+ {
+  "id": 3,
+  "hoi": "Hợp đồng thuê kéo dài bao lâu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "24 tháng"
+  ],
+  "dap_an": [
+   [
+    "24 tháng",
+    "2 năm",
+    "hai năm"
+   ]
+  ]
+ },
+ {
+  "id": 4,
+  "hoi": "Nếu tôi trả nhà sớm thì có mất cọc không?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "mất toàn bộ tiền cọc"
+  ],
+  "dap_an": [
+   [
+    "mất"
+   ]
+  ]
+ },
+ {
+  "id": 5,
+  "hoi": "Chủ nhà phải sửa chỗ thấm dột trong mấy ngày?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "10 ngày"
+  ],
+  "dap_an": [
+   [
+    "10 ngày",
+    "mười ngày"
+   ]
+  ]
+ },
+ {
+  "id": 6,
+  "hoi": "Bao lâu thì trả tiền thuê một lần?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "3 tháng một lần"
+  ],
+  "dap_an": [
+   [
+    "3 tháng",
+    "ba tháng"
+   ]
+  ]
+ },
+ {
+  "id": 7,
+  "hoi": "Từ năm thứ hai giá thuê được tăng tối đa bao nhiêu phần trăm?",
+  "loai": "con-so",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "5%"
+  ],
+  "dap_an": [
+   [
+    "5%",
+    "5 %",
+    "năm phần trăm"
+   ]
+  ]
+ },
+ {
+  "id": 8,
+  "hoi": "co duoc nuoi meo trong nha thue khong",
+  "loai": "khong-dau",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "nuôi chó mèo"
+  ],
+  "dap_an": [
+   [
+    "đồng ý",
+    "không"
+   ]
+  ]
+ },
+ {
+  "id": 9,
+  "hoi": "Tiền nước trong HĐ thuê nhà tính thế nào?",
+  "loai": "viet-tat",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "100.000 đồng/người/tháng"
+  ],
+  "dap_an": [
+   [
+    "100.000"
+   ]
+  ]
+ },
+ {
+  "id": 10,
+  "hoi": "Số điện thoại của bên cho thuê?",
+  "loai": "dung-tu",
+  "tai_lieu": "hop-dong-thue-nha.md",
+  "chua": [
+   "0903 456 789"
+  ],
+  "dap_an": [
+   [
+    "0903 456 789",
+    "0903456789"
+   ]
+  ]
+ },
+ {
+  "id": 11,
+  "hoi": "Tháng 9 tiền điện hết bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "1.153.630"
+  ],
+  "dap_an": [
+   [
+    "1.153.630"
+   ]
+  ]
+ },
+ {
+  "id": 12,
+  "hoi": "Dùng bao nhiêu số điện trong kỳ này?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "413 kWh"
+  ],
+  "dap_an": [
+   [
+    "413"
+   ]
+  ]
+ },
+ {
+  "id": 13,
+  "hoi": "han thanh toan tien dien",
+  "loai": "khong-dau",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "20/09/2025"
+  ],
+  "dap_an": [
+   [
+    "20/09",
+    "20/9"
+   ]
+  ]
+ },
+ {
+  "id": 14,
+  "hoi": "Thuế VAT tiền điện là bao nhiêu?",
+  "loai": "viet-tat",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "85.454"
+  ],
+  "dap_an": [
+   [
+    "85.454"
+   ]
+  ]
+ },
+ {
+  "id": 15,
+  "hoi": "Giá điện bậc 6 bao nhiêu một số?",
+  "loai": "con-so",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "3.302"
+  ],
+  "dap_an": [
+   [
+    "3.302"
+   ]
+  ]
+ },
+ {
+  "id": 16,
+  "hoi": "Mã khách hàng điện của nhà mình là gì?",
+  "loai": "dung-tu",
+  "tai_lieu": "hoa-don-tien-dien.md",
+  "chua": [
+   "PE0400123456"
+  ],
+  "dap_an": [
+   [
+    "PE0400123456"
+   ]
+  ]
+ },
+ {
+  "id": 17,
+  "hoi": "Mấy giờ bắt đầu làm việc buổi sáng?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "8 giờ 00"
+  ],
+  "dap_an": [
+   [
+    "8 giờ",
+    "8h",
+    "8:00"
+   ]
+  ]
+ },
+ {
+  "id": 18,
+  "hoi": "Đi muộn bao nhiêu lần thì bị trừ tiền chuyên cần?",
+  "loai": "dung-tu",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "3 lần"
+  ],
+  "dap_an": [
+   [
+    "3 lần",
+    "ba lần"
+   ]
+  ]
+ },
+ {
+  "id": 19,
+  "hoi": "lam them ngay le duoc tra bao nhieu phan tram luong",
+  "loai": "khong-dau",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "300%"
+  ],
+  "dap_an": [
+   [
+    "300"
+   ]
+  ]
+ },
+ {
+  "id": 20,
+  "hoi": "Một năm được nghỉ phép mấy ngày?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "12 ngày"
+  ],
+  "dap_an": [
+   [
+    "12 ngày",
+    "mười hai"
+   ]
+  ]
+ },
+ {
+  "id": 21,
+  "hoi": "Muốn nghỉ một tuần thì phải xin trước bao lâu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "2 tuần"
+  ],
+  "dap_an": [
+   [
+    "2 tuần",
+    "hai tuần"
+   ]
+  ]
+ },
+ {
+  "id": 22,
+  "hoi": "Phép năm không dùng hết thì sao?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "quý I năm sau"
+  ],
+  "dap_an": [
+   [
+    "quý I",
+    "quý 1"
+   ]
+  ]
+ },
+ {
+  "id": 23,
+  "hoi": "Cưới vợ được nghỉ mấy ngày?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "kết hôn được nghỉ 3 ngày"
+  ],
+  "dap_an": [
+   [
+    "3 ngày",
+    "ba ngày"
+   ]
+  ]
+ },
+ {
+  "id": 24,
+  "hoi": "Thứ mấy phải mặc đồng phục?",
+  "loai": "dung-tu",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "Thứ Hai mặc áo đồng phục"
+  ],
+  "dap_an": [
+   [
+    "thứ hai",
+    "thứ 2"
+   ]
+  ]
+ },
+ {
+  "id": 25,
+  "hoi": "Công ty hỗ trợ tiền cơm trưa bao nhiêu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "35.000"
+  ],
+  "dap_an": [
+   [
+    "35.000"
+   ]
+  ]
+ },
+ {
+  "id": 26,
+  "hoi": "Ai được thưởng lương tháng 13?",
+  "loai": "con-so",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "đủ 6 tháng"
+  ],
+  "dap_an": [
+   [
+    "6 tháng",
+    "sáu tháng"
+   ]
+  ]
+ },
+ {
+  "id": 27,
+  "hoi": "Khám sức khoẻ định kỳ vào tháng nào?",
+  "loai": "dung-tu",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "tháng 10"
+  ],
+  "dap_an": [
+   [
+    "tháng 10",
+    "tháng mười"
+   ]
+  ]
+ },
+ {
+  "id": 28,
+  "hoi": "Nghỉ không phép bao nhiêu ngày thì bị đuổi việc?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "5 ngày cộng dồn"
+  ],
+  "dap_an": [
+   [
+    "5 ngày",
+    "năm ngày"
+   ]
+  ]
+ },
+ {
+  "id": 29,
+  "hoi": "hut thuoc o dau",
+  "loai": "khong-dau",
+  "tai_lieu": "noi-quy-cong-ty.md",
+  "chua": [
+   "sân sau tầng trệt"
+  ],
+  "dap_an": [
+   [
+    "sân sau"
+   ]
+  ]
+ },
+ {
+  "id": 30,
+  "hoi": "Doanh thu quý 3 đạt bao nhiêu?",
+  "loai": "viet-tat",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "18,6 tỷ"
+  ],
+  "dap_an": [
+   [
+    "18,6"
+   ]
+  ]
+ },
+ {
+  "id": 31,
+  "hoi": "Quý III đạt bao nhiêu phần trăm kế hoạch?",
+  "loai": "con-so",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "93%"
+  ],
+  "dap_an": [
+   [
+    "93"
+   ]
+  ]
+ },
+ {
+  "id": 32,
+  "hoi": "Nhóm hàng nào tăng trưởng tốt nhất?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "gia dụng tăng mạnh nhất"
+  ],
+  "dap_an": [
+   [
+    "gia dụng"
+   ]
+  ]
+ },
+ {
+  "id": 33,
+  "hoi": "Khách hàng nào còn nợ nhiều nhất?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "Minh Phát chiếm 1,3 tỷ"
+  ],
+  "dap_an": [
+   [
+    "Minh Phát"
+   ]
+  ]
+ },
+ {
+  "id": 34,
+  "hoi": "Vì sao không đạt kế hoạch quý?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "kho Thủ Đức sửa chữa"
+  ],
+  "dap_an": [
+   [
+    "kho",
+    "Thủ Đức",
+    "giao hàng chậm",
+    "linh kiện"
+   ]
+  ]
+ },
+ {
+  "id": 35,
+  "hoi": "chi tieu doanh thu quy 4",
+  "loai": "khong-dau",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "24 tỷ"
+  ],
+  "dap_an": [
+   [
+    "24 tỷ"
+   ]
+  ]
+ },
+ {
+  "id": 36,
+  "hoi": "Ai lo việc đòi nợ Minh Phát và hạn khi nào?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "30/11/2025"
+  ],
+  "dap_an": [
+   [
+    "Ánh"
+   ],
+   [
+    "30/11"
+   ]
+  ]
+ },
+ {
+  "id": 37,
+  "hoi": "Khuyến mãi cuối năm giảm tối đa bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "15%"
+  ],
+  "dap_an": [
+   [
+    "15%",
+    "15 %"
+   ]
+  ]
+ },
+ {
+  "id": 38,
+  "hoi": "Ai vắng mặt trong cuộc họp?",
+  "loai": "dung-tu",
+  "tai_lieu": "bien-ban-hop-quy-3.md",
+  "chua": [
+   "vắng anh Vũ Đức Long"
+  ],
+  "dap_an": [
+   [
+    "Long"
+   ]
+  ]
+ },
+ {
+  "id": 39,
+  "hoi": "Luật cầu là gì?",
+  "loai": "dung-tu",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "Luật cầu"
+  ],
+  "dap_an": [
+   [
+    "giảm"
+   ]
+  ]
+ },
+ {
+  "id": 40,
+  "hoi": "Tại sao đường cung dốc lên?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "Đường cung dốc lên"
+  ],
+  "dap_an": [
+   [
+    "giá tăng",
+    "tăng"
+   ]
+  ]
+ },
+ {
+  "id": 41,
+  "hoi": "Giá cân bằng trong ví dụ là bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "P = 20"
+  ],
+  "dap_an": [
+   [
+    "20"
+   ]
+  ]
+ },
+ {
+  "id": 42,
+  "hoi": "Hàng thứ cấp khi thu nhập tăng thì cầu thế nào?",
+  "loai": "dung-tu",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "hàng hoá thứ cấp"
+  ],
+  "dap_an": [
+   [
+    "giảm"
+   ]
+  ]
+ },
+ {
+  "id": 43,
+  "hoi": "Giá trần khác giá sàn chỗ nào?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "Giá trần là mức giá tối đa"
+  ],
+  "dap_an": [
+   [
+    "tối đa"
+   ],
+   [
+    "tối thiểu"
+   ]
+  ]
+ },
+ {
+  "id": 44,
+  "hoi": "Giá đặt cao hơn mức cân bằng thì xảy ra chuyện gì?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "dư thừa"
+  ],
+  "dap_an": [
+   [
+    "dư thừa",
+    "thặng dư"
+   ]
+  ]
+ },
+ {
+  "id": 45,
+  "hoi": "Vì sao xăng có cầu ít co giãn?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "Hàng thiết yếu"
+  ],
+  "dap_an": [
+   [
+    "thiết yếu"
+   ]
+  ]
+ },
+ {
+  "id": 46,
+  "hoi": "do co gian cua cau theo gia",
+  "loai": "khong-dau",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "Độ co giãn của cầu theo giá"
+  ],
+  "dap_an": [
+   [
+    "1%",
+    "phần trăm"
+   ]
+  ]
+ },
+ {
+  "id": 47,
+  "hoi": "Những yếu tố nào làm thay đổi cung?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "giao-trinh-vi-mo-chuong-2.md",
+  "chua": [
+   "công nghệ sản xuất"
+  ],
+  "dap_an": [
+   [
+    "công nghệ"
+   ]
+  ]
+ },
+ {
+  "id": 48,
+  "hoi": "Đề tài luận văn nghiên cứu ở thành phố nào?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "Cần Thơ"
+  ],
+  "dap_an": [
+   [
+    "Cần Thơ"
+   ]
+  ]
+ },
+ {
+  "id": 49,
+  "hoi": "Cỡ mẫu khảo sát là bao nhiêu người?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "350 người"
+  ],
+  "dap_an": [
+   [
+    "350"
+   ]
+  ]
+ },
+ {
+  "id": 50,
+  "hoi": "Dùng phần mềm gì để phân tích số liệu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "SPSS 26"
+  ],
+  "dap_an": [
+   [
+    "SPSS"
+   ]
+  ]
+ },
+ {
+  "id": 51,
+  "hoi": "Mô hình nghiên cứu dựa trên lý thuyết nào?",
+  "loai": "dung-tu",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "Thuyết hành vi có kế hoạch"
+  ],
+  "dap_an": [
+   [
+    "TPB",
+    "hành vi có kế hoạch"
+   ]
+  ]
+ },
+ {
+  "id": 52,
+  "hoi": "Giả thuyết H4 nói gì?",
+  "loai": "viet-tat",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "Giả thuyết H4"
+  ],
+  "dap_an": [
+   [
+    "rủi ro"
+   ]
+  ]
+ },
+ {
+  "id": 53,
+  "hoi": "Ai là người hướng dẫn?",
+  "loai": "dung-tu",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "Hoàng Thị Lan"
+  ],
+  "dap_an": [
+   [
+    "Hoàng Thị Lan"
+   ]
+  ]
+ },
+ {
+  "id": 54,
+  "hoi": "Kinh phí dự kiến của luận văn?",
+  "loai": "con-so",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "12.500.000"
+  ],
+  "dap_an": [
+   [
+    "12.500.000",
+    "12,5 triệu"
+   ]
+  ]
+ },
+ {
+  "id": 55,
+  "hoi": "phong van bao nhieu chuyen gia",
+  "loai": "khong-dau",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "8 chuyên gia"
+  ],
+  "dap_an": [
+   [
+    "8",
+    "tám"
+   ]
+  ]
+ },
+ {
+  "id": 56,
+  "hoi": "Gen Z được tính là những người sinh năm nào?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "de-cuong-luan-van.md",
+  "chua": [
+   "sinh từ 1997 đến 2012"
+  ],
+  "dap_an": [
+   [
+    "1997"
+   ],
+   [
+    "2012"
+   ]
+  ]
+ },
+ {
+  "id": 57,
+  "hoi": "Làm hộ chiếu mất bao nhiêu tiền?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "200.000"
+  ],
+  "dap_an": [
+   [
+    "200.000"
+   ]
+  ]
+ },
+ {
+  "id": 58,
+  "hoi": "Ảnh hộ chiếu cần kích thước bao nhiêu?",
+  "loai": "dung-tu",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "4 cm × 6 cm"
+  ],
+  "dap_an": [
+   [
+    "4",
+    "6"
+   ]
+  ]
+ },
+ {
+  "id": 59,
+  "hoi": "Bao lâu thì có hộ chiếu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "8 ngày làm việc"
+  ],
+  "dap_an": [
+   [
+    "8 ngày",
+    "tám ngày"
+   ]
+  ]
+ },
+ {
+  "id": 60,
+  "hoi": "ho chieu cua tre em co thoi han may nam",
+  "loai": "khong-dau",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "thời hạn 5 năm"
+  ],
+  "dap_an": [
+   [
+    "5 năm",
+    "năm năm"
+   ]
+  ]
+ },
+ {
+  "id": 61,
+  "hoi": "Mất hộ chiếu làm lại tốn bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "400.000"
+  ],
+  "dap_an": [
+   [
+    "400.000"
+   ]
+  ]
+ },
+ {
+  "id": 62,
+  "hoi": "Chụp ảnh có được đeo kính không?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "huong-dan-ho-chieu.md",
+  "chua": [
+   "không đeo kính"
+  ],
+  "dap_an": [
+   [
+    "không"
+   ]
+  ]
+ },
+ {
+  "id": 63,
+  "hoi": "Ninh xương bò bao lâu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "cong-thuc-pho-bo.md",
+  "chua": [
+   "6 tiếng"
+  ],
+  "dap_an": [
+   [
+    "6 tiếng",
+    "6 giờ",
+    "sáu tiếng"
+   ]
+  ]
+ },
+ {
+  "id": 64,
+  "hoi": "Nấu phở cần những gia vị gì?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "cong-thuc-pho-bo.md",
+  "chua": [
+   "hoa hồi"
+  ],
+  "dap_an": [
+   [
+    "hồi"
+   ],
+   [
+    "quế"
+   ]
+  ]
+ },
+ {
+  "id": 65,
+  "hoi": "Làm sao cho nước dùng phở được trong?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "cong-thuc-pho-bo.md",
+  "chua": [
+   "nước dùng trong"
+  ],
+  "dap_an": [
+   [
+    "chần",
+    "vớt bọt",
+    "không đậy"
+   ]
+  ]
+ },
+ {
+  "id": 66,
+  "hoi": "bao nhieu lit nuoc de nau pho",
+  "loai": "khong-dau",
+  "tai_lieu": "cong-thuc-pho-bo.md",
+  "chua": [
+   "5 lít nước"
+  ],
+  "dap_an": [
+   [
+    "5 lít",
+    "năm lít"
+   ]
+  ]
+ },
+ {
+  "id": 67,
+  "hoi": "Nước mắm cho vào bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "cong-thuc-pho-bo.md",
+  "chua": [
+   "30 ml nước mắm"
+  ],
+  "dap_an": [
+   [
+    "30 ml",
+    "30ml"
+   ]
+  ]
+ },
+ {
+  "id": 68,
+  "hoi": "Bé tiêm 6 trong 1 mũi 2 ngày nào?",
+  "loai": "con-so",
+  "tai_lieu": "lich-tiem-chung.md",
+  "chua": [
+   "16/09/2024"
+  ],
+  "dap_an": [
+   [
+    "16/09/2024",
+    "16/9/2024"
+   ]
+  ]
+ },
+ {
+  "id": 69,
+  "hoi": "Lịch tiêm tiếp theo của bé là gì?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "lich-tiem-chung.md",
+  "chua": [
+   "viêm não Nhật Bản"
+  ],
+  "dap_an": [
+   [
+    "viêm não"
+   ],
+   [
+    "15/12/2025",
+    "15/12"
+   ]
+  ]
+ },
+ {
+  "id": 70,
+  "hoi": "Bé bị dị ứng gì?",
+  "loai": "dung-tu",
+  "tai_lieu": "lich-tiem-chung.md",
+  "chua": [
+   "dị ứng với trứng"
+  ],
+  "dap_an": [
+   [
+    "trứng"
+   ]
+  ]
+ },
+ {
+  "id": 71,
+  "hoi": "Sau mũi 6 trong 1 đầu tiên bé có bị sốt không?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "lich-tiem-chung.md",
+  "chua": [
+   "sốt nhẹ 38 độ"
+  ],
+  "dap_an": [
+   [
+    "38"
+   ]
+  ]
+ },
+ {
+  "id": 72,
+  "hoi": "be tiem thuy dau chua",
+  "loai": "khong-dau",
+  "tai_lieu": "lich-tiem-chung.md",
+  "chua": [
+   "Thuỷ đậu"
+  ],
+  "dap_an": [
+   [
+    "20/06/2025",
+    "20/6/2025",
+    "rồi",
+    "đã"
+   ]
+  ]
+ },
+ {
+  "id": 73,
+  "hoi": "Laptop trong báo giá giá bao nhiêu một cái?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "17.490.000"
+  ],
+  "dap_an": [
+   [
+    "17.490.000"
+   ]
+  ]
+ },
+ {
+  "id": 74,
+  "hoi": "Tổng tiền báo giá sau thuế là bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "116.868.510"
+  ],
+  "dap_an": [
+   [
+    "116.868.510"
+   ]
+  ]
+ },
+ {
+  "id": 75,
+  "hoi": "Màn hình được bảo hành bao lâu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "màn hình 36 tháng"
+  ],
+  "dap_an": [
+   [
+    "36 tháng",
+    "3 năm"
+   ]
+  ]
+ },
+ {
+  "id": 76,
+  "hoi": "Báo giá còn hiệu lực đến khi nào?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "hiệu lực 15 ngày"
+  ],
+  "dap_an": [
+   [
+    "15 ngày"
+   ]
+  ]
+ },
+ {
+  "id": 77,
+  "hoi": "RAM máy tính trong báo giá là bao nhiêu GB?",
+  "loai": "viet-tat",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "RAM 16 GB"
+  ],
+  "dap_an": [
+   [
+    "16"
+   ]
+  ]
+ },
+ {
+  "id": 78,
+  "hoi": "Thanh toán đợt đầu bao nhiêu phần trăm?",
+  "loai": "con-so",
+  "tai_lieu": "bao-gia-may-tinh.md",
+  "chua": [
+   "50% khi đặt hàng"
+  ],
+  "dap_an": [
+   [
+    "50"
+   ]
+  ]
+ },
+ {
+  "id": 79,
+  "hoi": "Đi Đà Lạt ở homestay nào?",
+  "loai": "dung-tu",
+  "tai_lieu": "ke-hoach-du-lich-da-lat.md",
+  "chua": [
+   "homestay Đồi Thông"
+  ],
+  "dap_an": [
+   [
+    "Đồi Thông"
+   ]
+  ]
+ },
+ {
+  "id": 80,
+  "hoi": "Vé xe đi Đà Lạt bao nhiêu?",
+  "loai": "con-so",
+  "tai_lieu": "ke-hoach-du-lich-da-lat.md",
+  "chua": [
+   "320.000"
+  ],
+  "dap_an": [
+   [
+    "320.000"
+   ]
+  ]
+ },
+ {
+  "id": 81,
+  "hoi": "Mỗi người phải góp trước bao nhiêu tiền?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "ke-hoach-du-lich-da-lat.md",
+  "chua": [
+   "góp trước 2.000.000"
+  ],
+  "dap_an": [
+   [
+    "2.000.000",
+    "2 triệu"
+   ]
+  ]
+ },
+ {
+  "id": 82,
+  "hoi": "Ngày thứ ba đi đâu?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "ke-hoach-du-lich-da-lat.md",
+  "chua": [
+   "Ngày 3: đồi chè Cầu Đất"
+  ],
+  "dap_an": [
+   [
+    "Cầu Đất"
+   ]
+  ]
+ },
+ {
+  "id": 83,
+  "hoi": "Tối ở Đà Lạt lạnh khoảng bao nhiêu độ?",
+  "loai": "dien-dat-khac",
+  "tai_lieu": "ke-hoach-du-lich-da-lat.md",
+  "chua": [
+   "15–17 độ"
+  ],
+  "dap_an": [
+   [
+    "15"
+   ]
+  ]
+ },
+ {
+  "id": 84,
+  "hoi": "Bao lâu thì phải thay lõi lọc HEPA?",
+  "loai": "tieng-anh",
+  "tai_lieu": "user-manual-air-purifier.md",
+  "chua": [
+   "every 6 months"
+  ],
+  "dap_an": [
+   [
+    "6 tháng",
+    "sáu tháng",
+    "6 months"
+   ]
+  ]
+ },
+ {
+  "id": 85,
+  "hoi": "Máy lọc không khí bảo hành mấy năm?",
+  "loai": "tieng-anh",
+  "tai_lieu": "user-manual-air-purifier.md",
+  "chua": [
+   "2 years for the motor"
+  ],
+  "dap_an": [
+   [
+    "2 năm",
+    "hai năm",
+    "2 years"
+   ]
+  ]
+ },
+ {
+  "id": 86,
+  "hoi": "Máy lọc dùng cho phòng rộng tối đa bao nhiêu mét vuông?",
+  "loai": "tieng-anh",
+  "tai_lieu": "user-manual-air-purifier.md",
+  "chua": [
+   "40 m²"
+  ],
+  "dap_an": [
+   [
+    "40"
+   ]
+  ]
+ },
+ {
+  "id": 87,
+  "hoi": "Máy lọc kêu lạch cạch thì làm sao?",
+  "loai": "tieng-anh",
+  "tai_lieu": "user-manual-air-purifier.md",
+  "chua": [
+   "rattling noise"
+  ],
+  "dap_an": [
+   [
+    "lõi lọc",
+    "bộ lọc",
+    "filter",
+    "bao bì",
+    "nilon",
+    "ni lông"
+   ]
+  ]
+ },
+ {
+  "id": 88,
+  "hoi": "Phí giữ xe ô tô của khu nhà thuê là bao nhiêu?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ },
+ {
+  "id": 89,
+  "hoi": "Lương cơ bản của trưởng phòng kinh doanh là bao nhiêu?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ },
+ {
+  "id": 90,
+  "hoi": "Bé đã tiêm vắc xin dại chưa?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ },
+ {
+  "id": 91,
+  "hoi": "Giá vé cáp treo Đà Lạt bao nhiêu?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ },
+ {
+  "id": 92,
+  "hoi": "Hộ chiếu gắn chíp làm ở đâu nhanh nhất?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ },
+ {
+  "id": 93,
+  "hoi": "Công thức nấu bún bò Huế?",
+  "loai": "khong-co",
+  "tai_lieu": null,
+  "chua": [],
+  "dap_an": []
+ }
+]

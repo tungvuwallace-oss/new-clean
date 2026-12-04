@@ -14,6 +14,8 @@ mod workdocs;
 mod research;
 mod rerank;
 mod cloud;
+#[cfg(test)]
+mod eval;
 mod audio;
 mod dossier;
 mod transfer;
