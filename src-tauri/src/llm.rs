@@ -691,6 +691,176 @@ HỌC LIỆU:
     Ok(qs)
 }
 
+// ---- Local AI step 5: research pack -----------------------------------------
+
+/// Fill the gaps the offline reader left (title, authors, journal…) with the
+/// model's reading of the first pages. Each field must be found in the text:
+/// names and titles word-for-word (accents ignored), numbers digit-for-digit.
+pub fn meta_from_json(v: &serde_json::Value, text: &str) -> crate::research::PaperMeta {
+    use crate::vault::plain;
+    let folded = plain(text);
+    let squashed: String = folded.split_whitespace().collect::<Vec<_>>().join(" ");
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit() || c.is_whitespace()).collect();
+    let has = |s: &str| !s.is_empty() && squashed.contains(&plain(s).split_whitespace().collect::<Vec<_>>().join(" "));
+    let num = |s: &str| {
+        let d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        !d.is_empty() && digits.split_whitespace().any(|w| w.contains(&d)) || text.contains(s)
+    };
+    let mut m = crate::research::PaperMeta::default();
+    let title = s_of(&v["title"], 300);
+    if has(&title) || grounding(&title, &folded) >= 0.9 {
+        m.title = title;
+    }
+    for a in v["authors"].as_array().map(|a| a.as_slice()).unwrap_or(&[]).iter().take(20) {
+        let a = s_of(a, 60);
+        if a.split_whitespace().count() >= 2 && has(&a) && !m.authors.contains(&a) {
+            m.authors.push(a);
+        }
+    }
+    let year = s_of(&v["year"], 4);
+    if year.len() == 4 && year.chars().all(|c| c.is_ascii_digit()) && text.contains(&year) {
+        m.year = year;
+    }
+    for (field, key) in [(&mut m.journal, "journal"), (&mut m.publisher, "publisher"), (&mut m.place, "place")] {
+        let x = s_of(&v[key], 200);
+        if has(&x) {
+            *field = x;
+        }
+    }
+    for (field, key) in [(&mut m.volume, "volume"), (&mut m.issue, "issue"), (&mut m.pages, "pages")] {
+        let x = s_of(&v[key], 20).replace(['–', '—'], "-");
+        if num(&x) {
+            *field = x;
+        }
+    }
+    let kind = s_of(&v["kind"], 20);
+    if ["bai_bao", "sach", "luan_van", "bao_cao", "web"].contains(&kind.as_str()) {
+        m.kind = kind;
+    }
+    m
+}
+
+pub fn paper_meta(text: &str, model: &str) -> Result<crate::research::PaperMeta, String> {
+    paper_meta_at(BASE, text, model)
+}
+
+fn paper_meta_at(base: &str, text: &str, model: &str) -> Result<crate::research::PaperMeta, String> {
+    let head: String = text.chars().take(5000).collect();
+    let prompt = format!(
+        "Đọc phần đầu tài liệu học thuật dưới đây và lấy THÔNG TIN THƯ MỤC để trích dẫn.
+Trả về DUY NHẤT JSON: {{\"title\": <tên đầy đủ của bài/sách>, \"authors\": [<họ tên từng tác giả, bỏ học hàm học vị như PGS.TS., ThS., Dr.>], \"year\": <năm xuất bản 4 chữ số>, \"journal\": <tên tạp chí/kỷ yếu>, \"volume\": <tập>, \"issue\": <số>, \"pages\": <trang, dạng 15-27>, \"publisher\": <nhà xuất bản/trường>, \"place\": <nơi xuất bản>, \"kind\": <\"bai_bao\"|\"sach\"|\"luan_van\"|\"bao_cao\"|\"web\">}}
+Quy tắc: chép ĐÚNG như trong tài liệu, giữ dấu tiếng Việt; không thấy thì để \"\" — tuyệt đối không đoán.
+
+TÀI LIỆU:
+{head}"
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.0)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    Ok(meta_from_json(&v, text))
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct SummaryPart {
+    pub text: String,
+    /// "Trang 3" when the model could tell.
+    pub source: String,
+}
+
+/// Structured summary of a paper — the columns of a literature review table.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct PaperSummary {
+    pub problem: SummaryPart,
+    pub objective: SummaryPart,
+    pub method: SummaryPart,
+    pub data: SummaryPart,
+    pub findings: SummaryPart,
+    pub limits: SummaryPart,
+    pub contribution: SummaryPart,
+    /// Parts dropped because they did not match the paper.
+    pub dropped: usize,
+}
+
+pub const SUMMARY_KEYS: [(&str, &str); 7] = [
+    ("problem", "Vấn đề nghiên cứu"),
+    ("objective", "Mục tiêu / câu hỏi nghiên cứu"),
+    ("method", "Phương pháp"),
+    ("data", "Dữ liệu / mẫu"),
+    ("findings", "Kết quả chính"),
+    ("limits", "Hạn chế"),
+    ("contribution", "Đóng góp / hàm ý"),
+];
+
+/// Keep only parts that come from the paper (words + every figure).
+pub fn summary_from_json(v: &serde_json::Value, text: &str) -> PaperSummary {
+    let folded = crate::vault::plain(text);
+    let digits: String = text.chars().filter(|c| c.is_ascii_digit()).collect();
+    let mut out = PaperSummary::default();
+    for (k, _) in SUMMARY_KEYS {
+        let (t, src) = match &v[k] {
+            serde_json::Value::Object(o) => (s_of(o.get("text").unwrap_or(&serde_json::Value::Null), 700), s_of(o.get("source").unwrap_or(&serde_json::Value::Null), 30)),
+            other => (s_of(other, 700), String::new()),
+        };
+        let none = ["không có", "không nêu", "không đề cập", "n/a", ""].contains(&t.to_lowercase().trim_end_matches('.'));
+        // Every number of 2+ digits the model writes must exist in the paper.
+        let invented_number = t
+            .split(|c: char| !c.is_ascii_digit() && c != '.' && c != ',')
+            .map(|w| w.chars().filter(|c| c.is_ascii_digit()).collect::<String>())
+            .any(|d| d.len() >= 2 && !digits.contains(&d));
+        let part = if none {
+            SummaryPart::default()
+        } else if grounding(&t, &folded) < 0.5 || invented_number {
+            out.dropped += 1;
+            SummaryPart::default()
+        } else {
+            SummaryPart { text: t, source: src }
+        };
+        match k {
+            "problem" => out.problem = part,
+            "objective" => out.objective = part,
+            "method" => out.method = part,
+            "data" => out.data = part,
+            "findings" => out.findings = part,
+            "limits" => out.limits = part,
+            _ => out.contribution = part,
+        }
+    }
+    out
+}
+
+pub fn paper_summary(text: &str, title: &str, model: &str) -> Result<PaperSummary, String> {
+    paper_summary_at(BASE, text, title, model)
+}
+
+fn paper_summary_at(base: &str, text: &str, title: &str, model: &str) -> Result<PaperSummary, String> {
+    // Head (abstract, intro, method) + tail (results, conclusion) of long papers.
+    let n = text.chars().count();
+    let clipped: String = if n <= 14_000 {
+        text.to_string()
+    } else {
+        let head: String = text.chars().take(8_000).collect();
+        let tail: String = text.chars().skip(n - 6_000).collect();
+        format!("{head}\n[…]\n{tail}")
+    };
+    let field = |k: &str| format!("\"{k}\": {{\"text\": <…>, \"source\": <\"Trang n\" nếu có>}}");
+    let prompt = format!(
+        "Tóm tắt CÓ CẤU TRÚC bài nghiên cứu \"{title}\" dưới đây bằng tiếng Việt (bài tiếng Anh thì dịch sang tiếng Việt, giữ thuật ngữ gốc trong ngoặc khi cần).
+Trả về DUY NHẤT JSON: {{{}}}
+Ý nghĩa: problem = vấn đề/khoảng trống nghiên cứu; objective = mục tiêu, câu hỏi hoặc giả thuyết; method = phương pháp (định tính/định lượng, mô hình, kỹ thuật phân tích); data = dữ liệu, mẫu, địa bàn, thời gian; findings = kết quả chính kèm con số quan trọng; limits = hạn chế tác giả tự nêu; contribution = đóng góp, hàm ý chính sách/quản trị.
+Quy tắc: mỗi mục 1–3 câu, CHỈ dùng nội dung trong bài, chép số liệu đúng như bài; bài không nêu thì ghi \"Không nêu\".
+
+BÀI:
+{clipped}",
+        SUMMARY_KEYS.iter().map(|(k, _)| field(k)).collect::<Vec<_>>().join(", ")
+    );
+    let raw = generate_at(base, model, &prompt, true, 0.1)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| "AI trả lời không đúng dạng".to_string())?;
+    let s = summary_from_json(&v, text);
+    if s.objective.text.is_empty() && s.method.text.is_empty() && s.findings.text.is_empty() {
+        return Err("Chưa tóm tắt được bài này bám sát nội dung — có thể bài là ảnh scan chưa đọc được chữ.".into());
+    }
+    Ok(s)
+}
+
 /// Name a topic cluster in 2-4 words, grounded in the file names + summaries.
 /// Returns a short Vietnamese label like "Hồ sơ visa Nhật" or "Tờ khai thuế".
 pub fn label_topic(context: &str, model: &str) -> Result<String, String> {
@@ -1028,5 +1198,30 @@ mod tests {
         assert!(seen[0]["prompt"].as_str().unwrap().contains("10 THẺ GHI NHỚ"));
         assert!(seen[2]["prompt"].as_str().unwrap().contains("Kinh tế vi mô"));
         assert!(grounding("hoàn toàn không liên quan", &crate::vault::plain(src)) < 0.3);
+    }
+
+    #[test]
+    fn research_pack_is_grounded() {
+        let src = "Tạp chí Kinh tế và Phát triển, Số 290 (2021), tr. 12-20\nTÁC ĐỘNG CỦA TÍN DỤNG VI MÔ ĐẾN THU NHẬP HỘ NÔNG DÂN\nNguyễn Thị Hoa, Lê Văn Bình\nTóm tắt: Nghiên cứu sử dụng dữ liệu khảo sát 450 hộ tại tỉnh Nghệ An năm 2019 và mô hình hồi quy PSM. Kết quả cho thấy tín dụng vi mô làm tăng thu nhập hộ 12,5%. Hạn chế: mẫu chỉ ở một tỉnh.";
+        let (base, h) = fake_ollama(vec![
+            r#"{"title":"Tác động của tín dụng vi mô đến thu nhập hộ nông dân","authors":["Nguyễn Thị Hoa","Lê Văn Bình","Trần Văn Bịa"],"year":"2021","journal":"Tạp chí Kinh tế và Phát triển","volume":"","issue":"290","pages":"12–20","publisher":"Nhà xuất bản Không Có","kind":"bai_bao"}"#,
+            r#"{"problem":{"text":"Không nêu"},"objective":{"text":"Đánh giá tác động của tín dụng vi mô đến thu nhập hộ nông dân","source":"Trang 1"},"method":{"text":"Mô hình hồi quy PSM"},"data":{"text":"Khảo sát 450 hộ tại tỉnh Nghệ An năm 2019"},"findings":{"text":"Tín dụng vi mô làm tăng thu nhập hộ 35%"},"limits":"Mẫu chỉ ở một tỉnh","contribution":{"text":"Ngân hàng trung ương nên nới lỏng chính sách tiền tệ toàn cầu"}}"#,
+        ]);
+        let m = paper_meta_at(&base, src, "m").unwrap();
+        assert_eq!(m.authors, vec!["Nguyễn Thị Hoa", "Lê Văn Bình"], "invented author dropped");
+        assert_eq!((m.year.as_str(), m.issue.as_str(), m.pages.as_str()), ("2021", "290", "12-20"));
+        assert_eq!(m.journal, "Tạp chí Kinh tế và Phát triển");
+        assert!(m.publisher.is_empty(), "publisher not in text");
+        assert!(m.title.starts_with("Tác động"));
+        let s = paper_summary_at(&base, src, "Tín dụng vi mô", "m").unwrap();
+        assert!(s.problem.text.is_empty());
+        assert_eq!(s.objective.source, "Trang 1");
+        assert!(s.data.text.contains("450"));
+        assert!(s.findings.text.is_empty(), "35% is not in the paper");
+        assert_eq!(s.limits.text, "Mẫu chỉ ở một tỉnh");
+        assert!(s.contribution.text.is_empty());
+        assert_eq!(s.dropped, 2);
+        let seen = h.join().unwrap();
+        assert!(seen[1]["prompt"].as_str().unwrap().contains("Tín dụng vi mô"));
     }
 }

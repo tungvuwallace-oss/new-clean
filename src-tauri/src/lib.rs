@@ -11,6 +11,7 @@ mod similar;
 mod tools;
 mod office;
 mod workdocs;
+mod research;
 mod audio;
 mod dossier;
 mod transfer;
@@ -1754,6 +1755,23 @@ fn study_cards(text: String, n: usize, model: String) -> Result<Vec<llm::Card>, 
 #[tauri::command(async)]
 fn study_quiz(text: String, n: usize, model: String) -> Result<Vec<llm::QuizQ>, String> {
     llm::study_quiz(&text, n, &model)
+}
+
+/// Local AI step 5: bibliographic details read offline (Lite + Full).
+/// `text` = the first pages, already extracted by the UI.
+#[tauri::command(async)]
+fn research_meta(path: String, text: String) -> research::PaperMeta {
+    research::meta_from_text(&text, research::pdf_info(std::path::Path::new(&path)))
+}
+
+#[tauri::command(async)]
+fn research_meta_ai(text: String, model: String) -> Result<research::PaperMeta, String> {
+    llm::paper_meta(&text, &model)
+}
+
+#[tauri::command(async)]
+fn research_summary(text: String, title: String, model: String) -> Result<llm::PaperSummary, String> {
+    llm::paper_summary(&text, &title, &model)
 }
 
 /// Quick file search (names) across the home folder; index builds in the background.
@@ -3791,6 +3809,9 @@ pub fn run() {
             study_outline,
             study_cards,
             study_quiz,
+            research_meta,
+            research_meta_ai,
+            research_summary,
             work_explain_changes,
             work_extract_table,
             work_draft,

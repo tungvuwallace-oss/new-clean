@@ -8,6 +8,8 @@
   import QuickActions from "./QuickActions.svelte";
   import StudyPanel from "./StudyPanel.svelte";
   import { studyOpen, loadDecks } from "../stores/study";
+  import LibraryPanel from "./LibraryPanel.svelte";
+  import { libraryOpen, loadLibrary } from "../stores/library";
   import { rec, pauseRec, stopRec, fmtClock } from "../stores/recording";
   import { messages, sendMessage, clearChat, loadSessionChat, runCompare, searchTarget } from "../stores/chat";
   import { ollama, aiEnabled, aiModel } from "../stores/settings";
@@ -40,6 +42,7 @@
     }
   }
   void loadDecks();
+  void loadLibrary();
   let copied = $state<number | null>(null);
   function copyQuizlet(m: ChatMessage) {
     void navigator.clipboard?.writeText(m.doc?.text ?? "").then(() => (copied = m.id)).catch(() => {});
@@ -48,7 +51,7 @@
     void navigator.clipboard?.writeText(plainDraft(edits[m.id] ?? m.doc?.text ?? m.text)).catch(() => {});
   }
   /** Draft without Markdown marks, as it will look in Word. */
-  const plainDraft = (x: string) => x.replace(/^#{1,3}\s+/gm, "").replace(/\*\*/g, "");
+  const plainDraft = (x: string) => x.replace(/^#{1,3}\s+/gm, "").replace(/\*\*/g, "").replace(/\*([^*\n]+)\*/g, "$1");
   const KIND_LABEL: Record<string, string> = { sua: "Sửa", them: "Thêm", bo: "Bỏ" };
   let cmpSel = $state<string[]>([]);
 
@@ -184,6 +187,11 @@
         </table>
       </div>
       {#if m.doc.rows.length > 41}<p class="thinking">Hiện 40 dòng đầu — file Excel có đủ {m.doc.rows.length - 1} dòng.</p>{/if}
+    {/if}
+    {#if m.refs && !m.loading}
+      <div class="doc-actions">
+        <button class="doc-btn" onclick={() => libraryOpen.set(true)}>📚 Sửa thông tin trích dẫn / đổi kiểu APA, IEEE…</button>
+      </div>
     {/if}
     {#if m.deck && !m.loading}
       <div class="doc-actions">
@@ -377,6 +385,7 @@
   {/if}
 </section>
 <StudyPanel />
+<LibraryPanel />
 
 <style>
   .chat {
@@ -404,7 +413,9 @@
   .chg-new { color: var(--ink); background: rgba(63, 178, 127, 0.1); border-radius: 4px; padding: 0 4px; }
   .tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
   .tbl { border-collapse: collapse; font-size: 13.5px; min-width: 100%; }
-  .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; }
+  .tbl th, .tbl td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; vertical-align: top; }
+  /* Long cells (literature table) wrap instead of running off screen. */
+  .tbl td { white-space: normal; min-width: 90px; max-width: 320px; line-height: 1.45; }
   .tbl th { background: var(--panel); font-weight: 700; }
   .edit { width: 100%; font: inherit; font-size: 14.5px; line-height: 1.6; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); user-select: text; resize: vertical; }
   .doc-actions, .saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

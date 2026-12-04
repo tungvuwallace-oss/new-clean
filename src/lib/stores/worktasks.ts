@@ -8,6 +8,8 @@ import { addDeck, newCards, cardsToRows, quizletText, quizToMarkdown } from "./s
 import { startTask, loadTexts, condense, aiBusy } from "./chat";
 import { FULL_BUDGET, noTextReason, splitParts } from "./docread";
 import { roleHint, changeCount, draftTitle, tableToMarkdown, DRAFT_TEMPLATES } from "./work";
+import { metaFor, summaryFor, libStyle, library } from "./library";
+import { matrixRows, summaryMarkdown } from "../cite";
 
 export interface DocRef {
   path: string;
@@ -240,4 +242,59 @@ export function runTranscribe(audio: { path: string; name: string }, then?: "out
 function runOutlineInner(doc: DocRef): Promise<void> {
   // busy() is re-entrant enough: aiBusy just stays true.
   return runOutline([doc]);
+}
+
+// ---- Local AI step 5: research pack -------------------------------------------
+
+const todayVN = () => new Date().toLocaleDateString("vi-VN").replace(/\//g, "-");
+
+/** Structured summary per paper (Full), each saved as Word. */
+export function runPaperSummary(docs: DocRef[]): Promise<void> {
+  return busy(async () => {
+    for (const d of docs.slice(0, 6)) {
+      const patch = startTask(`🔬 Tóm tắt có cấu trúc: ${d.name}`);
+      try {
+        patch({ progress: "Đang đọc thông tin bài (tác giả, năm, tạp chí)…" });
+        await metaFor(d);
+        patch({ progress: "Đang đọc toàn bài và tóm tắt theo mục…" });
+        const { entry, note } = await summaryFor(d);
+        const md = summaryMarkdown(entry.meta, entry.summary!, get(libStyle));
+        patch({ loading: false, progress: undefined, text: md + (note ? `\n\n— ${note}` : ""), refs: true, doc: { type: "docx", name: `Tóm tắt ${stem(d.name)}`, text: md } });
+      } catch (e) {
+        patch({ loading: false, progress: undefined, error: errMsg(e) });
+      }
+    }
+  });
+}
+
+/** Literature review table → Excel. Lite: details only; Full: + summary columns. */
+export function runMatrix(docs: DocRef[]): Promise<void> {
+  return busy(async () => {
+    const patch = startTask(`📑 Bảng tổng quan tài liệu: ${docs.length} tài liệu`);
+    try {
+      const items = [];
+      const notes: string[] = [];
+      for (const [i, d] of docs.entries()) {
+        patch({ progress: `Đang đọc tài liệu ${i + 1}/${docs.length}: ${d.name}…` });
+        try {
+          if (aiActive()) {
+            const { entry } = await summaryFor(d);
+            items.push({ meta: entry.meta, summary: entry.summary, name: d.name });
+          } else {
+            items.push({ meta: (await metaFor(d)).meta, summary: null, name: d.name });
+          }
+        } catch (e) {
+          const m = get(library)[d.path]?.meta;
+          if (m) items.push({ meta: m, summary: null, name: d.name });
+          notes.push(`${d.name}: ${errMsg(e)}`);
+        }
+      }
+      if (!items.length) throw new Error(notes.join("\n") || "Không đọc được tài liệu nào.");
+      const rows = matrixRows(items);
+      const text = `Bảng tổng quan ${items.length} tài liệu${aiActive() ? " (mục tiêu, phương pháp, dữ liệu, kết quả, hạn chế — mỗi ý đều đối chiếu với bài gốc, có số trang)" : " (tác giả, năm, tên, nơi công bố — bật AI để điền thêm mục tiêu, phương pháp, kết quả…)"}. Lưu Excel để lọc, sắp xếp khi viết phần tổng quan.`;
+      patch({ loading: false, progress: undefined, ai: aiActive(), text: text + (notes.length ? `\n\n— Chưa đọc được: ${notes.join("; ")}` : ""), refs: true, doc: { type: "xlsx", name: `Bảng tổng quan tài liệu ${todayVN()}`, rows } });
+    } catch (e) {
+      patch({ loading: false, progress: undefined, error: errMsg(e) });
+    }
+  });
 }

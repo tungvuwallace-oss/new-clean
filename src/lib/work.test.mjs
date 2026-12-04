@@ -5,6 +5,7 @@ ok(actionsFor("van_phong", true)[0] === "soan_van_ban", "office starts with draf
 ok(JSON.stringify(actionsFor("van_phong", false)) === '["ghi_am","so_sanh"]', "Lite/AI off keeps recording + exact compare");
 ok(actionsFor("mon_hoc", true)[0] === "ghi_am" && actionsFor("mon_hoc", true).includes("the_nho"), "study pack first for courses");
 ok(actionsFor("la", true).length === 10, "unknown kind → default order");
+ok(actionsFor("luan_an", true)[0] === "thu_vien" && actionsFor("luan_an", false).join() === "thu_vien,tong_quan,so_sanh,ghi_am", "research pack first; Lite keeps library + table");
 ok(roleHint("chung") === "" && roleHint("luan_an").includes("nguồn"), "role hints");
 ok(WS_KINDS.length === 5 && DRAFT_TEMPLATES.every((t) => t.label && t.ph), "lists");
 const md = tableToMarkdown([["Khoản", "Số tiền"], ["Tiền | nhà", "8.000.000"]]);

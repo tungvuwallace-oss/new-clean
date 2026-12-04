@@ -5,6 +5,7 @@ import { sessionDocuments, sessionSources, activeSessionKind } from "./session";
 import { roleHint } from "./work";
 import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, profileContext, type DocText } from "./docread";
 import { summarizeDocuments, profilesFor } from "./summaries";
+import { citeHints, ensureMetas } from "./library";
 
 export interface ChatMessage {
   id: number;
@@ -22,6 +23,8 @@ export interface ChatMessage {
   deck?: { id: string; cards: number; quiz: number };
   /** Step 4: live progress text for long jobs (transcription). */
   progress?: string;
+  /** Step 5: result of a library task — show "Sửa thông tin trích dẫn". */
+  refs?: boolean;
 }
 
 export const messages = writable<ChatMessage[]>([]);
@@ -297,6 +300,9 @@ async function sendMessageInner(query: string): Promise<void> {
             contexts.push({ text: body, source: d.name });
           }
         }
+        if (get(activeSessionKind) === "luan_an") await ensureMetas(readable);
+        const cite = get(activeSessionKind) === "luan_an" ? citeHints(readable) : "";
+        if (cite) contexts.unshift({ text: cite, source: "cách trích dẫn" });
         const ans = wantsSummary
           ? await ollamaSummarizeRequest(query, get(aiModel), contexts, history)
           : await ollamaAnswer(query, get(aiModel), contexts, history);
@@ -461,6 +467,12 @@ async function sendMessageInner(query: string): Promise<void> {
         const pf = profs.get(pth);
         const nm = hits.find((h) => h.doc_path === pth)?.doc_name ?? pth;
         if (pf) contexts.unshift({ text: profileContext(nm, pf), source: `${nm} · hồ sơ` });
+      }
+      // Step 5: research workspaces cite each source as (Tác giả, năm, tr. n).
+      if (get(activeSessionKind) === "luan_an") {
+        await ensureMetas(docPaths.map((pth) => ({ path: pth, name: hits.find((h) => h.doc_path === pth)?.doc_name ?? pth, kind: "document" })));
+        const cite = citeHints(docPaths.map((pth) => ({ path: pth, name: hits.find((h) => h.doc_path === pth)?.doc_name ?? pth })));
+        if (cite) contexts.unshift({ text: cite, source: "cách trích dẫn" });
       }
       // For "list" questions, nudge the model to enumerate completely.
       const framedQuery =

@@ -2,7 +2,7 @@
 // npm run test:work). Task runners live in worktasks.ts.
 
 export type WsKind = "chung" | "mon_hoc" | "luan_an" | "du_an" | "van_phong";
-export type ActionId = "tom_tat" | "trich_bang" | "so_sanh" | "bien_ban" | "soan_van_ban" | "ghi_am" | "chep_loi" | "dan_y" | "the_nho" | "trac_nghiem";
+export type ActionId = "tom_tat" | "trich_bang" | "so_sanh" | "bien_ban" | "soan_van_ban" | "ghi_am" | "chep_loi" | "dan_y" | "the_nho" | "trac_nghiem" | "thu_vien" | "tom_tat_bai_bao" | "tong_quan";
 
 export const WS_KINDS: { id: WsKind; icon: string; label: string; hint: string }[] = [
   { id: "chung", icon: "📁", label: "Chung", hint: "Tài liệu cá nhân, giấy tờ gia đình" },
@@ -18,7 +18,7 @@ export function roleHint(kind: string): string {
     case "mon_hoc":
       return "Bối cảnh: người dùng là sinh viên/học sinh đang học môn này — giải thích dễ hiểu, có ví dụ, nêu khái niệm chính.";
     case "luan_an":
-      return "Bối cảnh: người dùng đang làm luận văn/nghiên cứu — trả lời chặt chẽ, phân biệt dữ kiện với nhận định, luôn ghi nguồn và trang.";
+      return "Bối cảnh: người dùng đang làm luận văn/nghiên cứu — trả lời chặt chẽ, phân biệt dữ kiện với nhận định của tác giả, luôn ghi nguồn và trang (theo cách trích dẫn được hướng dẫn nếu có); khi nhiều nguồn nói khác nhau thì nêu rõ từng nguồn.";
     case "du_an":
       return "Bối cảnh: người dùng đang quản lý một dự án — chú ý mốc thời gian, việc cần làm, người phụ trách, chi phí.";
     case "van_phong":
@@ -39,6 +39,9 @@ export const ACTIONS: Record<ActionId, { icon: string; label: string; desc: stri
   dan_y: { icon: "🧭", label: "Đề cương ôn tập", desc: "Dàn ý, khái niệm, câu hỏi tự kiểm tra", ai: true },
   the_nho: { icon: "🃏", label: "Thẻ ghi nhớ", desc: "Flashcard ôn ngắt quãng, xuất Quizlet", ai: true },
   trac_nghiem: { icon: "✅", label: "Câu hỏi trắc nghiệm", desc: "Tự kiểm tra, chấm điểm thang 10", ai: true },
+  thu_vien: { icon: "📚", label: "Thư viện & trích dẫn", desc: "Tác giả, năm, DOI — APA, IEEE, chuẩn luận văn VN", ai: false },
+  tom_tat_bai_bao: { icon: "🔬", label: "Tóm tắt bài nghiên cứu", desc: "Mục tiêu, phương pháp, dữ liệu, kết quả, hạn chế", ai: true },
+  tong_quan: { icon: "📑", label: "Bảng tổng quan tài liệu", desc: "So sánh các nghiên cứu, xuất Excel", ai: false },
 };
 
 /** Quick actions in the order that suits the workspace. */
@@ -47,7 +50,7 @@ export function actionsFor(kind: string, aiOn: boolean): ActionId[] {
     van_phong: ["soan_van_ban", "bien_ban", "ghi_am", "chep_loi", "so_sanh", "trich_bang", "tom_tat"],
     du_an: ["bien_ban", "ghi_am", "chep_loi", "tom_tat", "trich_bang", "so_sanh", "soan_van_ban"],
     mon_hoc: ["ghi_am", "chep_loi", "dan_y", "the_nho", "trac_nghiem", "tom_tat", "trich_bang", "so_sanh"],
-    luan_an: ["tom_tat", "dan_y", "trich_bang", "the_nho", "so_sanh", "ghi_am", "chep_loi", "soan_van_ban"],
+    luan_an: ["thu_vien", "tom_tat_bai_bao", "tong_quan", "tom_tat", "trich_bang", "so_sanh", "dan_y", "the_nho", "ghi_am", "chep_loi"],
   };
   const all: ActionId[] = ["tom_tat", "ghi_am", "chep_loi", "soan_van_ban", "so_sanh", "trich_bang", "dan_y", "the_nho", "trac_nghiem", "bien_ban"];
   return (order[kind] ?? all).filter((a) => aiOn || !ACTIONS[a].ai);

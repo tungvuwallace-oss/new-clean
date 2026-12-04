@@ -1398,3 +1398,40 @@ export async function studyCards(text: string, n: number, model: string): Promis
 export async function studyQuiz(text: string, n: number, model: string): Promise<QuizQ[]> {
   return await invoke<QuizQ[]>("study_quiz", { text, n, model });
 }
+
+// ---- Local AI step 5: research pack ----
+export interface PaperMeta {
+  title: string;
+  authors: string[];
+  year: string;
+  journal: string;
+  volume: string;
+  issue: string;
+  pages: string;
+  publisher: string;
+  place: string;
+  doi: string;
+  url: string;
+  kind: string;
+  lang: string;
+}
+export interface SummaryPart { text: string; source: string }
+export interface PaperSummary {
+  problem: SummaryPart;
+  objective: SummaryPart;
+  method: SummaryPart;
+  data: SummaryPart;
+  findings: SummaryPart;
+  limits: SummaryPart;
+  contribution: SummaryPart;
+  dropped: number;
+}
+export async function researchMeta(path: string, text: string): Promise<PaperMeta> {
+  return await invoke<PaperMeta>("research_meta", { path, text });
+}
+export async function researchMetaAi(text: string, model: string): Promise<PaperMeta> {
+  return await invoke<PaperMeta>("research_meta_ai", { text, model });
+}
+export async function researchSummary(text: string, title: string, model: string): Promise<PaperSummary> {
+  return await invoke<PaperSummary>("research_summary", { text, title, model });
+}

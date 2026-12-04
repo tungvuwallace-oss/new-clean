@@ -1294,3 +1294,19 @@ npm run tauri icon src-tauri/icons/source.png
 > nguồn), `npm run test:study` 11/11, work 11/11, docread 25/25, intent 50/50, svelte-check, giải mã m4a/mp3
 > thật, Playwright với micro giả (ghi → dừng → chép lời + đề cương, ôn thẻ, làm bài). Chưa thử Whisper/Ollama
 > thật và quyền micro trên Mac/Windows thật.
+
+> **AI LOCAL – bước 5: gói nghiên cứu.** Không gian “Luận văn / nghiên cứu” đưa lên đầu 3 việc mới. **Thư viện &
+> trích dẫn** (`research.rs`, `cite.ts`, `stores/library.ts`, `LibraryPanel.svelte`): đọc offline từ trang đầu tài
+> liệu (cả bản Lite) — DOI, năm (ưu tiên “(2021)” ở đầu tạp chí → ngày đăng → ngày nhận), tên bài (nối dòng tên
+> viết HOA bị xuống dòng, đổi về chữ thường nhưng giữ tên riêng: “tỉnh Nghệ An”, “Việt Nam”, “COVID-19”), tác giả
+> (bỏ học hàm học vị và số chú thích), “Tạp chí … Tập 17, Số 3, tr. 45-58”, thông tin Title/Author trong PDF (bỏ
+> tên rác “Microsoft Word - …”); bản Full nhờ AI điền chỗ trống, mỗi trường phải có trong văn bản. Ba kiểu trích
+> dẫn: chuẩn luận văn Việt Nam (nhóm tài liệu tiếng Việt / nước ngoài, tác giả Việt viết đủ họ tên và xếp theo
+> tên, tác giả nước ngoài “Họ, Tên viết tắt”), APA 7 (“Nguyễn, V. A.”, trong bài “(Nguyễn & Trần, 2022)”, “và cộng
+> sự”), IEEE. Sửa thông tin bằng biểu mẫu chữ to; lưu Word đúng in nghiêng, thụt dòng treo. **Tóm tắt bài nghiên
+> cứu** (`llm::paper_summary`, Full): 7 mục có số trang, ý không khớp hoặc con số không có trong bài bị bỏ. **Bảng
+> tổng quan tài liệu** → Excel (Lite: tác giả, năm, tên, nơi công bố). Hỏi đáp trong không gian nghiên cứu: mỗi
+> nguồn kèm cách trích dẫn để AI ghi (Tác giả, năm, tr. n). Verify: **59/59 test Rust** (đọc thông tin bài tiếng
+> Việt/Anh, tên riêng, năm, PDF thật tạo bằng LibreOffice, AI bịa tác giả/số bị loại, Word in nghiêng), `npm run
+> test:cite` 32/32, work 12/12, các bộ test khác, svelte-check, Playwright (thư viện → đổi kiểu → sửa → lưu Word,
+> bảng tổng quan, tóm tắt bài). Chưa đo với Ollama thật; không tra DOI trên mạng (giữ chạy offline).

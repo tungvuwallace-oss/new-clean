@@ -151,6 +151,8 @@ enum Line {
     Center { text: String, size: u32 },
     Heading(String),
     Bullet(String),
+    /// "[1] Tác giả (năm)…" — reference list entry, hanging indent.
+    Ref(String),
     Para(String),
     Table(Vec<Vec<String>>),
     Blank,
@@ -199,6 +201,8 @@ fn classify(text: &str) -> Vec<Line> {
             Line::Heading(t.replace("**", ""))
         } else if let Some(t) = l.strip_prefix("- ").or_else(|| l.strip_prefix("• ")).or_else(|| l.strip_prefix("* ")) {
             Line::Bullet(t.to_string())
+        } else if l.starts_with('[') && l[1..].split(']').next().is_some_and(|n| !n.is_empty() && n.len() <= 3 && n.chars().all(|c| c.is_ascii_digit())) {
+            Line::Ref(l.to_string())
         } else if is_upper_title(&plain) && out.len() < 14 {
             Line::Center { text: plain, size: 28 }
         } else {
@@ -209,20 +213,48 @@ fn classify(text: &str) -> Vec<Line> {
     out
 }
 
-/// Runs with **bold** spans.
+/// Runs with **bold** and *italic* spans (italic: journal/book titles in citations).
 fn runs(text: &str, bold_all: bool, size: u32) -> String {
     let mut out = String::new();
-    for (k, seg) in text.split("**").enumerate() {
+    let (mut b, mut it) = (false, false);
+    let mut seg = String::new();
+    let flush = |seg: &mut String, out: &mut String, b: bool, it: bool| {
         if seg.is_empty() {
-            continue;
+            return;
         }
-        let b = bold_all || k % 2 == 1;
         out.push_str(&format!(
-            "<w:r><w:rPr>{}<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            if b { "<w:b/>" } else { "" },
+            "<w:r><w:rPr>{}{}<w:sz w:val=\"{size}\"/><w:szCs w:val=\"{size}\"/></w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            if bold_all || b { "<w:b/>" } else { "" },
+            if it { "<w:i/>" } else { "" },
             xml_esc(seg)
         ));
+        seg.clear();
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '*' && chars.get(i + 1) == Some(&'*') {
+            flush(&mut seg, &mut out, b, it);
+            b = !b;
+            i += 2;
+            continue;
+        }
+        // A lone '*' toggles italic only when it can open/close a span
+        // ("*Tên sách*"), never in "5 * 3".
+        if chars[i] == '*' {
+            let next_ok = chars.get(i + 1).is_some_and(|c| !c.is_whitespace());
+            let prev_ok = i > 0 && !chars[i - 1].is_whitespace();
+            if (!it && next_ok && chars[i + 1..].contains(&'*')) || (it && prev_ok) {
+                flush(&mut seg, &mut out, b, it);
+                it = !it;
+                i += 1;
+                continue;
+            }
+        }
+        seg.push(chars[i]);
+        i += 1;
     }
+    flush(&mut seg, &mut out, b, it);
     out
 }
 
@@ -253,6 +285,10 @@ pub fn write_docx(path: &Path, text: &str) -> Result<PathBuf, String> {
                 runs(&t, false, 26)
             )),
             Line::Para(t) => body.push_str(&para(&runs(&t, false, 26), "both", true, 120)),
+            Line::Ref(t) => body.push_str(&format!(
+                "<w:p><w:pPr><w:spacing w:after=\"120\" w:line=\"300\" w:lineRule=\"auto\"/><w:ind w:left=\"567\" w:hanging=\"567\"/><w:jc w:val=\"both\"/></w:pPr>{}</w:p>",
+                runs(&t, false, 26)
+            )),
             Line::Blank => {}
             Line::Table(rows) => {
                 let n = rows.iter().map(|r| r.len()).max().unwrap_or(1);
@@ -537,5 +573,22 @@ mod tests {
         assert!(wb.contains("name=\"Bảng số liệu\""));
         assert!(export_path(Some(dir.clone()), "Đơn: xin/nghỉ?", "docx").ends_with("BIZZTALK/Đơn xin nghỉ.docx"));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reference_list_docx_has_italics_and_hanging_indent() {
+        let r = runs("Nguyễn (2022), “Bài”, *Tạp chí Kinh tế*, 5 * 3 = 15.", false, 26);
+        assert_eq!(r.matches("<w:i/>").count(), 1, "{r}");
+        assert!(r.contains("<w:i/><w:sz w:val=\"26\"/><w:szCs w:val=\"26\"/></w:rPr><w:t xml:space=\"preserve\">Tạp chí Kinh tế</w:t>"));
+        assert!(r.contains("5 * 3 = 15."), "a lone star is kept");
+        let lines = classify("# TÀI LIỆU THAM KHẢO\n\n## Tài liệu tiếng Việt\n[1] Lê Thị Hà (2019), *Giáo trình*, NXB Giáo dục.\n[12] Smith, J. (2020).");
+        assert!(matches!(lines[3], Line::Ref(_)) && matches!(lines[4], Line::Ref(_)), "{lines:?}");
+        let dir = std::env::temp_dir().join(format!("bz_refs_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = write_docx(&dir.join("refs.docx"), "# TÀI LIỆU THAM KHẢO\n[1] Lê Thị Hà (2019), *Giáo trình Kinh tế vi mô*, NXB Giáo dục Việt Nam, Hà Nội.").unwrap();
+        if let Ok(keep) = std::env::var("BZ_KEEP_DOCX") {
+            std::fs::copy(&p, keep).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

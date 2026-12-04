@@ -6,7 +6,8 @@
   import { rec, startRec, pauseRec, stopRec, fmtClock, canRecord } from "../stores/recording";
   import { voiceStatus, voiceDownload, onVoiceProgress, pickFilesOf, type VoiceStatus } from "../bridge";
   import { ACTIONS, actionsFor, DRAFT_TEMPLATES, type ActionId } from "../stores/work";
-  import { runSummary, runTable, runDiff, runDraft, runOutline, runStudy, runTranscribe, type DocRef } from "../stores/worktasks";
+  import { runSummary, runTable, runDiff, runDraft, runOutline, runStudy, runTranscribe, runPaperSummary, runMatrix, type DocRef } from "../stores/worktasks";
+  import { libraryOpen } from "../stores/library";
 
   let { aiOn, onClose, start = null }: { aiOn: boolean; onClose: () => void; start?: ActionId | null } = $props();
 
@@ -85,10 +86,16 @@
   }
 
   const docs = $derived($sessionSources.map((s) => ({ path: s.path, name: s.name, kind: s.kind }) as DocRef));
+  const papers = $derived(docs.filter((d) => d.kind !== "audio" && d.kind !== "image"));
   const list = $derived(actionsFor($activeSessionKind, aiOn));
   const byPath = (p: string) => docs.find((d) => d.path === p);
 
   function choose(a: ActionId) {
+    if (a === "thu_vien") {
+      onClose();
+      libraryOpen.set(true);
+      return;
+    }
     act = a;
     picked = a === "tom_tat" ? docs.slice(0, 6).map((d) => d.path) : [];
     oldPath = docs[0]?.path ?? "";
@@ -97,6 +104,8 @@
     notes = "";
     tpl = a === "bien_ban" ? "bien_ban_hop" : "don_xin_nghi";
     if (a === "dan_y" || a === "the_nho" || a === "trac_nghiem") picked = docs.slice(0, 3).map((d) => d.path);
+    if (a === "tom_tat_bai_bao") picked = docs.slice(0, 1).map((d) => d.path);
+    if (a === "tong_quan") picked = papers.slice(0, 30).map((d) => d.path);
     count = a === "trac_nghiem" ? 10 : 15;
     recName = `${study ? "Bài giảng" : "Cuộc họp"} ${today()}`;
     audioPath = $rec.last?.path ?? audios[0]?.path ?? "";
@@ -114,7 +123,7 @@
     : act === "so_sanh" ? !!oldPath && !!newPath && oldPath !== newPath
     : act === "bien_ban" ? notes.trim().length > 10 || picked.length > 0
     : act === "soan_van_ban" ? notes.trim().length > 5
-    : act === "dan_y" || act === "the_nho" || act === "trac_nghiem" ? picked.length > 0
+    : act === "dan_y" || act === "the_nho" || act === "trac_nghiem" || act === "tom_tat_bai_bao" || act === "tong_quan" ? picked.length > 0
     : act === "chep_loi" ? !!audioPath && !!voice?.model_ready
     : false,
   );
@@ -141,6 +150,8 @@
     else if (a === "dan_y") void runOutline(sel());
     else if (a === "the_nho") void runStudy(sel(), "cards", count);
     else if (a === "trac_nghiem") void runStudy(sel(), "quiz", count);
+    else if (a === "tom_tat_bai_bao") void runPaperSummary(sel());
+    else if (a === "tong_quan") void runMatrix(sel());
     else if (a === "chep_loi") {
       const f = audios.find((x) => x.path === audioPath);
       if (f) void runTranscribe(f, after || undefined);
@@ -266,13 +277,19 @@
           </label>
           <p class="muted">Chỉ giữ thẻ/câu hỏi có câu trả lời nằm trong tài liệu — AI không tự thêm kiến thức ngoài.</p>
         {/if}
+        {#if act === "tom_tat_bai_bao"}
+          <p class="muted">Mỗi bài được tóm tắt theo 7 mục: vấn đề, mục tiêu, phương pháp, dữ liệu, kết quả, hạn chế, đóng góp — kèm số trang. Ý nào không khớp với bài gốc sẽ bị bỏ. Bài tiếng Anh được tóm tắt bằng tiếng Việt.</p>
+        {/if}
+        {#if act === "tong_quan"}
+          <p class="muted">Mỗi tài liệu một dòng: tác giả (năm), tên, nơi công bố{aiOn ? ", mục tiêu, phương pháp, dữ liệu, kết quả, hạn chế" : ""} — dùng để viết chương tổng quan tình hình nghiên cứu.{aiOn ? " Mỗi bài mất khoảng 1–2 phút." : " Bật AI để điền thêm mục tiêu, phương pháp, kết quả."}</p>
+        {/if}
         {#if act === "trich_bang"}
           <label class="lbl">Muốn lấy những gì? (để trống = số liệu chính)
             <input type="text" bind:value={request} placeholder="VD: các khoản tiền và hạn thanh toán; danh sách sinh viên và điểm" />
           </label>
         {/if}
         <div class="lbl">
-          {act === "trich_bang" ? "Chọn 1 file" : act === "tom_tat" ? "Chọn file cần tóm tắt" : act === "dan_y" || act === "the_nho" || act === "trac_nghiem" ? "Học liệu (giáo trình, bài giảng, bản ghi)" : "Tài liệu tham khảo (không bắt buộc)"}
+          {act === "trich_bang" ? "Chọn 1 file" : act === "tom_tat" ? "Chọn file cần tóm tắt" : act === "tom_tat_bai_bao" || act === "tong_quan" ? "Chọn bài nghiên cứu" : act === "dan_y" || act === "the_nho" || act === "trac_nghiem" ? "Học liệu (giáo trình, bài giảng, bản ghi)" : "Tài liệu tham khảo (không bắt buộc)"}
           <div class="files">
             {#each docs as d (d.path)}
               <label class="file">
