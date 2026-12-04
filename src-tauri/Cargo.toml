@@ -55,6 +55,7 @@ ab_glyph = "0.2"
 # Phone ↔ computer transfer over Wi-Fi (transfer.rs).
 tiny_http = "0.12"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+if-addrs = "0.15"
 getrandom = "0.2"
 # Private vault (vault.rs): Argon2id + XChaCha20-Poly1305 STREAM (RustCrypto).
 chacha20poly1305 = { version = "0.10", features = ["stream"] }

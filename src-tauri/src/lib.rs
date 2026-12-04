@@ -974,6 +974,38 @@ fn transfer_start(dest: Option<String>, share: Vec<String>, app: tauri::AppHandl
     )
 }
 
+/// Windows: allow BIZZTALK through the firewall for devices on the local
+/// network only (asks for admin via UAC). Windows' own prompt ticks only
+/// "Private networks", so on a Wi-Fi marked Public the phone is silently blocked.
+#[tauri::command(async)]
+fn transfer_allow_firewall() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = exe.to_string_lossy().replace('\'', "''");
+        let rule = "BIZZTALK - chuyen file";
+        let cmd = format!(
+            "/c netsh advfirewall firewall delete rule name=\"{rule}\" >nul 2>&1 & netsh advfirewall firewall add rule name=\"{rule}\" dir=in action=allow program=\"{exe}\" enable=yes profile=any protocol=TCP remoteip=localsubnet"
+        );
+        let ps = format!(
+            "$p = Start-Process -FilePath cmd.exe -ArgumentList '{}' -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode",
+            cmd.replace('\'', "''")
+        );
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &ps])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            return Ok(());
+        }
+        return Err("Chưa mở được tường lửa (bạn đã bấm Không ở hộp hỏi quyền quản trị, hoặc máy chặn).".into());
+    }
+    #[allow(unreachable_code)]
+    Err("Chỉ cần trên Windows.".into())
+}
+
 #[tauri::command]
 fn transfer_stop() {
     transfer::stop("user");
@@ -3516,6 +3548,7 @@ pub fn run() {
             zalo_folders,
             transfer_start,
             transfer_stop,
+            transfer_allow_firewall,
             transfer_current,
             vault_status,
             vault_create,

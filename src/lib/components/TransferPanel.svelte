@@ -5,6 +5,7 @@
     transferStart,
     transferStop,
     transferCurrent,
+    transferAllowFirewall,
     onTransferEvent,
     pickFilesOf,
     pickFolder,
@@ -24,6 +25,27 @@
   let note = $state("");
   let received = $state<{ name: string; path: string; size: number }[]>([]);
   let unlisten: (() => void) | null = null;
+
+  // Which address the QR shows: 0 = best guess, 1.. = alternates.
+  let pick = $state(0);
+  const addrs = $derived(info ? [{ url: info.url, qr_svg: info.qr_svg, label: "" }, ...(info.alternates ?? [])] : []);
+  const shown = $derived(addrs[Math.min(pick, Math.max(0, addrs.length - 1))]);
+  let helpOpen = $state(false);
+  let fwMsg = $state("");
+  let fwBusy = $state(false);
+  const isWindows = typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent);
+  async function allowFirewall() {
+    fwBusy = true;
+    fwMsg = "";
+    try {
+      await transferAllowFirewall();
+      fwMsg = $t("tr.fwOk");
+    } catch (e) {
+      fwMsg = String(e).replace(/^Error:\s*/, "");
+    } finally {
+      fwBusy = false;
+    }
+  }
 
   const baseName = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 
@@ -47,6 +69,8 @@
     note = "";
     try {
       info = await transferStart(share, dest ?? undefined);
+      pick = 0;
+      helpOpen = false;
     } catch (e) {
       error = tr("tools.error", { err: String(e) });
     } finally {
@@ -95,22 +119,49 @@
   </section>
 {:else}
   <section class="live">
-    <div class="qr" aria-label={$t("tr.qrAria")}>{@html info.qr_svg}</div>
+    <div class="qr" aria-label={$t("tr.qrAria")}>{@html shown?.qr_svg ?? info.qr_svg}</div>
     <div class="how">
       <ol>
         <li>{$t("tr.step1")}</li>
         <li>{$t("tr.step2")}</li>
         <li>{$t("tr.step3")}</li>
       </ol>
-      <p class="url">{$t("tr.orType")} <code>{info.url}</code></p>
+      <p class="url">{$t("tr.orType")} <code>{shown?.url ?? info.url}</code></p>
       <p class="hint">{tr("tr.savingTo", { dest: info.dest })}</p>
       <div class="acts">
         <button class="ghost" onclick={() => revealInFileManager(info!.dest)}>{$t("tr.openDest")}</button>
         <button class="stop" onclick={stop}>{$t("tr.stop")}</button>
       </div>
       <p class="hint">{$t("tr.autoStop")}</p>
+      <button class="helpbtn" onclick={() => (helpOpen = !helpOpen)} aria-expanded={helpOpen}>{$t("tr.cantOpen")}</button>
     </div>
   </section>
+  {#if helpOpen}
+    <section class="step help">
+      <h3>{$t("tr.helpTitle")}</h3>
+      <ol>
+        <li>{$t("tr.h1")}</li>
+        <li>{$t("tr.h2")}</li>
+        <li>{$t("tr.h3")}</li>
+        <li>{isWindows ? $t("tr.h4win") : $t("tr.h4mac")}</li>
+        <li>{$t("tr.h5")}</li>
+      </ol>
+      {#if isWindows}
+        <button class="ghost" onclick={allowFirewall} disabled={fwBusy}>{fwBusy ? $t("tr.fwBusy") : $t("tr.fwBtn")}</button>
+        {#if fwMsg}<p class="hint warn">{fwMsg}</p>{/if}
+      {/if}
+      {#if addrs.length > 1}
+        <p class="label">{$t("tr.altTitle")}</p>
+        <div class="alts">
+          {#each addrs as a, i (a.url)}
+            <button class="ghost" class:on={i === pick} onclick={() => (pick = i)}>
+              {i === 0 ? $t("tr.altMain") : tr("tr.altN", { n: i, label: a.label || "?" })} · {a.url.replace(/^http:\/\//, "").split("/")[0]}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
+  {/if}
   <section class="step">
     <h3>{tr("tr.receivedTitle", { n: received.length })}</h3>
     {#if received.length === 0}
@@ -153,5 +204,9 @@
   .url { margin: 0; font-size: 14px; color: var(--ink-soft); }
   .url code { user-select: text; word-break: break-all; color: var(--accent-ink); }
   .acts { display: flex; gap: 10px; flex-wrap: wrap; }
+  .helpbtn { align-self: flex-start; background: none; border: none; padding: 4px 0; color: var(--accent-ink); font-size: 15px; font-weight: 600; text-decoration: underline; }
+  .help ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 15.5px; line-height: 1.5; color: var(--ink-soft); }
+  .alts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .alts .on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-glow); }
   .stop { min-height: 44px; padding: 0 18px; border-radius: 12px; border: none; background: #b42318; color: #fff; font-weight: 700; font-size: 15px; }
 </style>

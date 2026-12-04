@@ -1005,6 +1005,8 @@ export interface TransferInfo {
   qr_svg: string;
   dest: string;
   shared: string[];
+  /** Other LAN addresses of this computer to try if the phone cannot open the first one. */
+  alternates: { url: string; qr_svg: string; label: string }[];
 }
 export type TransferEvent =
   | { kind: "received"; name: string; path: string; size: number }
@@ -1018,7 +1020,10 @@ export const transferStart = (share: string[], dest?: string) =>
     qr_svg: DEV_QR,
     dest: "/Users/mac/Downloads/BIZZTALK",
     shared: share,
+    alternates: [{ url: "http://10.0.0.7:51234/0f3a9c2e7b1d44a8a1c2d3e4f5a6b7c8/", qr_svg: DEV_QR, label: "Ethernet" }],
   }));
+/** Windows: allow the app through the firewall for local-network devices (UAC prompt). */
+export const transferAllowFirewall = () => tool<void>("transfer_allow_firewall", {}, () => undefined);
 export const transferStop = () => tool<void>("transfer_stop", {}, () => undefined);
 export const transferCurrent = () => tool<TransferInfo | null>("transfer_current", {}, () => null);
 export async function onTransferEvent(cb: (e: TransferEvent) => void): Promise<UnlistenFn> {

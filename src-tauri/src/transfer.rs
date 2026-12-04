@@ -7,7 +7,10 @@
 //!
 //! Safety:
 //! - Every URL needs the 128-bit random token; anything else gets a bare 404.
-//! - Bound to the LAN address only, never a public interface.
+//! - Listens on all interfaces (so every LAN address of this computer works —
+//!   Wi-Fi, Ethernet, a second adapter) but answers only devices whose own
+//!   address is private/local (192.168.x, 10.x, 172.16–31.x, link-local);
+//!   anything from a public address is dropped.
 //! - Uploads land only in the chosen folder, under sanitised unique names,
 //!   written to a temp file first; per-file size cap.
 //! - Only the files the user explicitly shared can be downloaded (by index).
@@ -33,6 +36,17 @@ pub struct TransferInfo {
     pub qr_svg: String,
     pub dest: String,
     pub shared: Vec<String>,
+    /// Other addresses of this computer the phone can try when the first one
+    /// does not open (second adapter, Ethernet + Wi-Fi, VPN active…).
+    pub alternates: Vec<AltAddress>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct AltAddress {
+    pub url: String,
+    pub qr_svg: String,
+    /// Interface name as the OS reports it (e.g. "en0", "Wi-Fi").
+    pub label: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -53,16 +67,105 @@ fn slot() -> &'static Mutex<Option<Running>> {
     S.get_or_init(|| Mutex::new(None))
 }
 
-/// The address this computer uses on the local network (no packet is sent:
-/// connecting a UDP socket only selects the outgoing interface).
-pub fn lan_ip() -> Result<IpAddr, String> {
-    let s = UdpSocket::bind("0.0.0.0:0").map_err(|e| e.to_string())?;
-    s.connect("192.168.1.1:9").or_else(|_| s.connect("8.8.8.8:80")).map_err(|e| e.to_string())?;
-    let ip = s.local_addr().map_err(|e| e.to_string())?.ip();
-    if ip.is_loopback() || ip.is_unspecified() {
-        return Err("Máy chưa kết nối Wi-Fi hoặc mạng nội bộ".into());
+/// Private / local addresses a phone on the same network can have.
+pub fn is_local_peer(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00 // unique local fc00::/7
+                || (v6.segments()[0] & 0xffc0) == 0xfe80 // link-local
+                || v6.to_ipv4_mapped().map(|v4| v4.is_private() || v4.is_link_local() || v4.is_loopback()).unwrap_or(false)
+        }
     }
-    Ok(ip)
+}
+
+/// Interface names that are almost never the shared home/office Wi-Fi:
+/// VPNs, virtual machines, containers, Apple peer-to-peer links.
+fn virtual_iface(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    [
+        "utun", "tun", "tap", "ppp", "ipsec", "wg", "zt", "tailscale", "vpn", "vethernet", "hyper-v",
+        "vmnet", "vmware", "vbox", "virtualbox", "parallels", "docker", "br-", "bridge", "veth", "awdl",
+        "llw", "anpi", "gif", "stf", "loopback", "npcap", "wsl", "nordlynx", "proton", "cisco", "fortinet",
+        "openvpn", "wireguard", "radmin", "hamachi",
+    ]
+    .iter()
+    .any(|k| n.contains(k))
+}
+
+/// Score one IPv4 address of this computer: higher = more likely the LAN the phone is on.
+pub fn score_candidate(name: &str, ip: std::net::Ipv4Addr, is_default_route: bool) -> Option<i32> {
+    let o = ip.octets();
+    if ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() {
+        return None;
+    }
+    // 100.64/10 = carrier-grade NAT / Tailscale; 198.18/15 = benchmarking & some VPN/proxy tools.
+    if (o[0] == 100 && (64..128).contains(&o[1])) || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) {
+        return None;
+    }
+    if !ip.is_private() {
+        return None; // public address: phones on the LAN cannot use it, and we never advertise it
+    }
+    let mut s = match o[0] {
+        192 => 300,
+        10 => 200,
+        _ => 150, // 172.16–31
+    };
+    let n = name.to_ascii_lowercase();
+    if virtual_iface(&n) {
+        s -= 400;
+    }
+    if n.starts_with("en") || n.starts_with("wl") || n.starts_with("eth") || n.contains("wi-fi") || n.contains("wifi") || n.contains("wlan") || n.contains("ethernet") || n.contains("wireless") {
+        s += 100;
+    }
+    if is_default_route {
+        s += 150;
+    }
+    Some(s)
+}
+
+/// The address the OS would use to reach the Internet (no packet is sent).
+fn default_route_ip() -> Option<IpAddr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("8.8.8.8:80").or_else(|_| s.connect("192.168.1.1:9")).ok()?;
+    s.local_addr().ok().map(|a| a.ip())
+}
+
+/// This computer's LAN addresses, best first, with their interface names.
+pub fn lan_candidates() -> Vec<(String, IpAddr)> {
+    let route = default_route_ip();
+    let mut c: Vec<(i32, String, IpAddr)> = Vec::new();
+    if let Ok(list) = if_addrs::get_if_addrs() {
+        for i in list {
+            if let IpAddr::V4(v4) = i.ip() {
+                if let Some(sc) = score_candidate(&i.name, v4, route == Some(IpAddr::V4(v4))) {
+                    if !c.iter().any(|(_, _, ip)| *ip == IpAddr::V4(v4)) {
+                        c.push((sc, i.name.clone(), IpAddr::V4(v4)));
+                    }
+                }
+            }
+        }
+    }
+    // Interface listing failed or found nothing: fall back to the routing trick.
+    if c.is_empty() {
+        if let Some(IpAddr::V4(v4)) = route {
+            if v4.is_private() {
+                c.push((0, String::new(), IpAddr::V4(v4)));
+            }
+        }
+    }
+    c.sort_by(|a, b| b.0.cmp(&a.0));
+    c.into_iter().map(|(_, n, ip)| (n, ip)).collect()
+}
+
+/// Best LAN address (kept for callers that need just one).
+pub fn lan_ip() -> Result<IpAddr, String> {
+    lan_candidates()
+        .into_iter()
+        .next()
+        .map(|(_, ip)| ip)
+        .ok_or_else(|| "Máy chưa kết nối Wi-Fi hoặc mạng nội bộ (không thấy địa chỉ mạng nội bộ nào).".into())
 }
 
 fn random_token() -> Result<String, String> {
@@ -135,20 +238,41 @@ fn qr_svg(url: &str) -> String {
 pub fn start(dest: PathBuf, shared: Vec<PathBuf>, on_event: Arc<dyn Fn(TransferEvent) + Send + Sync>) -> Result<TransferInfo, String> {
     stop("restart");
     fs::create_dir_all(&dest).map_err(|e| format!("Không tạo được thư mục nhận: {e}"))?;
-    let ip = lan_ip()?;
-    let server = tiny_http::Server::http(SocketAddr::new(ip, 0)).map_err(|e| format!("Không mở được cổng mạng: {e}"))?;
+    start_on(lan_candidates(), dest, shared, on_event)
+}
+
+fn start_on(
+    cands: Vec<(String, IpAddr)>,
+    dest: PathBuf,
+    shared: Vec<PathBuf>,
+    on_event: Arc<dyn Fn(TransferEvent) + Send + Sync>,
+) -> Result<TransferInfo, String> {
+    if cands.is_empty() {
+        return Err("Máy chưa kết nối Wi-Fi hoặc mạng nội bộ (không thấy địa chỉ mạng nội bộ nào).".into());
+    }
+    // All interfaces: whichever address the phone can reach works (peers are filtered in serve()).
+    let server = tiny_http::Server::http(SocketAddr::from(([0, 0, 0, 0], 0))).map_err(|e| format!("Không mở được cổng mạng: {e}"))?;
     let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("Không lấy được cổng")?;
     let token = random_token()?;
-    let host = match ip {
-        IpAddr::V6(v6) => format!("[{v6}]"),
-        IpAddr::V4(v4) => v4.to_string(),
+    let url_for = |ip: &IpAddr| match ip {
+        IpAddr::V6(v6) => format!("http://[{v6}]:{port}/{token}/"),
+        IpAddr::V4(v4) => format!("http://{v4}:{port}/{token}/"),
     };
-    let url = format!("http://{host}:{port}/{token}/");
+    let url = url_for(&cands[0].1);
+    let alternates = cands[1..]
+        .iter()
+        .take(4)
+        .map(|(name, ip)| {
+            let u = url_for(ip);
+            AltAddress { qr_svg: qr_svg(&u), url: u, label: name.clone() }
+        })
+        .collect();
     let info = TransferInfo {
         qr_svg: qr_svg(&url),
         url,
         dest: dest.to_string_lossy().to_string(),
         shared: shared.iter().map(|p| p.to_string_lossy().to_string()).collect(),
+        alternates,
     };
     let stop_flag = Arc::new(AtomicBool::new(false));
     *slot().lock().unwrap() = Some(Running { stop: stop_flag.clone(), info: info.clone() });
@@ -198,8 +322,19 @@ fn serve(
             Ok(None) => continue,
             Err(_) => continue,
         };
+        // Only devices on the local network (private / link-local addresses).
+        if !req.remote_addr().map(|a| is_local_peer(a.ip())).unwrap_or(false) {
+            continue; // dropping the request closes the connection without an answer
+        }
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
+        // Some scanners / browsers drop the trailing slash: send them to the page.
+        if path == prefix.trim_end_matches('/') {
+            last.store(started.elapsed().as_secs(), Ordering::Relaxed);
+            let loc = format!("Location: {prefix}").parse::<tiny_http::Header>().unwrap();
+            let _ = req.respond(tiny_http::Response::empty(302).with_header(loc));
+            continue;
+        }
         if !path.starts_with(&prefix) {
             let _ = req.respond(tiny_http::Response::empty(404));
             continue;
@@ -207,6 +342,12 @@ fn serve(
         last.store(started.elapsed().as_secs(), Ordering::Relaxed);
         let rest = &path[prefix.len()..];
         match (req.method(), rest) {
+            // Link checkers (some QR apps, chat previews) ask with HEAD first.
+            (tiny_http::Method::Head, "") => {
+                let resp = tiny_http::Response::empty(200)
+                    .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap());
+                let _ = req.respond(resp);
+            }
             (tiny_http::Method::Get, "") => {
                 let page = page_html(&shared);
                 let resp = tiny_http::Response::from_string(page)
@@ -420,6 +561,9 @@ mod tests {
         let dl = http("GET /tok123/dl/0 HTTP/1.0\r\n\r\n", b"");
         assert!(dl.contains("from computer") && dl.contains("filename*=UTF-8''share.txt"));
         assert!(http("GET /tok123/dl/5 HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 404"));
+        let redir = http("GET /tok123 HTTP/1.0\r\n\r\n", b"");
+        assert!(redir.starts_with("HTTP/1.0 302") && redir.contains("Location: /tok123/"), "{redir}");
+        assert!(http("HEAD /tok123/ HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 200"));
         stop.store(true, Ordering::SeqCst);
         h.join().unwrap();
         let ev = got.lock().unwrap();
@@ -432,5 +576,53 @@ mod tests {
     fn qr_is_svg() {
         let svg = qr_svg("http://192.168.1.20:51234/0123456789abcdef0123456789abcdef/");
         assert!(svg.contains("<svg") && svg.len() > 1000);
+    }
+
+    #[test]
+    fn picks_the_wifi_address_not_vpn_or_vm() {
+        use std::net::Ipv4Addr;
+        let sc = |n: &str, ip: [u8; 4], r: bool| score_candidate(n, Ipv4Addr::from(ip), r);
+        // Excluded outright.
+        assert!(sc("en0", [127, 0, 0, 1], false).is_none());
+        assert!(sc("en0", [169, 254, 3, 4], false).is_none());
+        assert!(sc("utun3", [100, 101, 2, 3], true).is_none()); // Tailscale / CGNAT
+        assert!(sc("en0", [198, 18, 0, 1], true).is_none()); // proxy/VPN tools
+        assert!(sc("en0", [203, 0, 113, 9], true).is_none()); // public
+        // Wi-Fi beats a VPN tunnel even when the VPN holds the default route.
+        assert!(sc("en0", [192, 168, 1, 23], false) > sc("utun4", [10, 8, 0, 2], true));
+        // Windows names.
+        assert!(sc("Wi-Fi", [192, 168, 0, 5], false) > sc("vEthernet (WSL)", [172, 25, 160, 1], false));
+        assert!(sc("Ethernet", [10, 0, 0, 7], true) > sc("VirtualBox Host-Only Network", [192, 168, 56, 1], false));
+        assert!(sc("Wi-Fi", [192, 168, 0, 5], true) > sc("Wi-Fi", [192, 168, 0, 5], false));
+    }
+
+    #[test]
+    fn only_local_peers_are_served() {
+        for ok in ["192.168.1.9", "10.0.0.2", "172.20.1.1", "169.254.1.1", "127.0.0.1", "fe80::1", "fd00::5", "::ffff:192.168.1.9"] {
+            assert!(is_local_peer(ok.parse().unwrap()), "{ok}");
+        }
+        for bad in ["8.8.8.8", "203.0.113.4", "2001:db8::1", "::ffff:8.8.8.8"] {
+            assert!(!is_local_peer(bad.parse().unwrap()), "{bad}");
+        }
+    }
+
+    #[test]
+    fn real_server_answers_on_its_lan_address() {
+        // The real start path, on loopback (CI machines may have no LAN), with a second "adapter".
+        let d = std::env::temp_dir().join(format!("bz-transfer-lan-{}", std::process::id()));
+        let cands = vec![("en0".to_string(), "127.0.0.1".parse().unwrap()), ("en7".to_string(), "127.0.0.2".parse().unwrap())];
+        let info = start_on(cands, d.clone(), vec![], Arc::new(|_| {})).unwrap();
+        assert_eq!(info.alternates.len(), 1);
+        assert!(info.alternates[0].url.starts_with("http://127.0.0.2:") && info.alternates[0].label == "en7");
+        let rest = info.url.strip_prefix("http://").unwrap();
+        let (hostport, path) = rest.split_once('/').unwrap();
+        let mut c = std::net::TcpStream::connect(hostport).unwrap();
+        c.write_all(format!("GET /{path} HTTP/1.0\r\n\r\n").as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = c.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.0 200") && out.contains("Gửi file vào máy tính"), "{}", &out[..out.len().min(200)]);
+        assert!(info.qr_svg.contains("<svg"));
+        stop("test");
+        fs::remove_dir_all(&d).ok();
     }
 }
