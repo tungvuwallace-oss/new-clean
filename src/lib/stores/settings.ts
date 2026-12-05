@@ -35,6 +35,61 @@ export function visionModel(): string {
   return pickVisionModel(get(ollama).models);
 }
 
+/** Text size for the whole app (older eyes): normal, large, larger. */
+export type TextSize = "normal" | "large" | "xlarge";
+export const textSize = writable<TextSize>("normal");
+export const TEXT_ZOOM: Record<TextSize, number> = { normal: 1, large: 1.15, xlarge: 1.3 };
+
+function applyTextSize(sz: TextSize): void {
+  if (typeof document !== "undefined") document.documentElement.style.setProperty("zoom", String(TEXT_ZOOM[sz]));
+}
+
+export async function setTextSize(sz: TextSize): Promise<void> {
+  textSize.set(sz);
+  applyTextSize(sz);
+  try {
+    localStorage.setItem("bz.textSize", sz);
+  } catch {
+    /* ignore */
+  }
+  try {
+    await store?.set("textSize", sz);
+    await store?.save();
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Ctrl/⌘ + and Ctrl/⌘ − step through the sizes; Ctrl/⌘ 0 resets. */
+export function textSizeKey(e: KeyboardEvent): boolean {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return false;
+  const order: TextSize[] = ["normal", "large", "xlarge"];
+  const i = order.indexOf(get(textSize));
+  if (e.key === "+" || e.key === "=") void setTextSize(order[Math.min(i + 1, 2)]);
+  else if (e.key === "-") void setTextSize(order[Math.max(i - 1, 0)]);
+  else if (e.key === "0") void setTextSize("normal");
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
+function savedTextSizeLocal(): TextSize | null {
+  try {
+    const v = localStorage.getItem("bz.textSize");
+    return v === "large" || v === "xlarge" || v === "normal" ? v : null;
+  } catch {
+    return null;
+  }
+}
+// Apply as early as possible so the first screen is already the right size.
+{
+  const early = savedTextSizeLocal();
+  if (early) {
+    textSize.set(early);
+    applyTextSize(early);
+  }
+}
+
 export async function initSettings(): Promise<void> {
   let savedEnabled: boolean | undefined;
   let savedModel: string | undefined;
@@ -45,6 +100,8 @@ export async function initSettings(): Promise<void> {
     savedMode = await store.get<AppMode>("appMode");
     savedEnabled = await store.get<boolean>("aiEnabled");
     savedModel = await store.get<string>("aiModel");
+    const sz = await store.get<TextSize>("textSize");
+    if (sz && sz in TEXT_ZOOM && sz !== get(textSize)) await setTextSize(sz);
   } catch {
     store = null;
   }

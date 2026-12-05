@@ -1505,3 +1505,31 @@ export async function alwaysReadyGet(): Promise<boolean> {
 export async function alwaysReadySet(on: boolean): Promise<boolean> {
   return await invoke<boolean>("always_ready_set", { on });
 }
+
+// ---- Backup & restore (backup.rs) ----
+
+export interface BackupInfo {
+  path: string;
+  files: number;
+  size: number;
+  with_index: boolean;
+}
+export interface BackupManifest {
+  app: string;
+  version: string;
+  created: string;
+  with_index: boolean;
+  files: string[];
+}
+
+/** Save the app's data into one .zip (default folder: Documents). */
+export async function backupCreate(withIndex: boolean, destDir?: string): Promise<BackupInfo> {
+  return await invoke<BackupInfo>("backup_create", { destDir: destDir ?? null, withIndex });
+}
+export async function backupInspect(path: string): Promise<BackupManifest> {
+  return await invoke<BackupManifest>("backup_inspect", { path });
+}
+/** Restore a backup (the current data is saved first inside the app's folder). */
+export async function backupRestore(path: string): Promise<string[]> {
+  return await invoke<string[]>("backup_restore", { path });
+}

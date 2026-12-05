@@ -104,6 +104,11 @@ Lần đầu mở, app hiện màn hình thiết lập nhanh:
 - Muốn **luôn** mở loại file đó bằng BIZZTALK: chọn file → `⌘ + I` → mục **Mở bằng** → chọn BIZZTALK → **Thay đổi tất cả**.
 - **Luôn sẵn sàng** (Cài đặt → Tìm file nhanh): app mở cùng máy và nằm trên thanh menu, để phím tắt tìm file dùng được ngay. Bấm nút đóng chỉ ẩn cửa sổ; muốn thoát: biểu tượng BIZZTALK trên thanh menu → **Thoát BIZZTALK**.
 
+## Chữ to hơn, sao lưu & đổi máy
+- **Cỡ chữ** (Cài đặt → Ngôn ngữ & cỡ chữ): Vừa / Lớn / Rất lớn. Phím tắt: `⌘ +` phóng to, `⌘ −` thu nhỏ, `⌘ 0` về cỡ vừa.
+- **Sao lưu** (Cài đặt → Sao lưu & chuyển sang máy mới): bấm **Sao lưu vào Tài liệu** → có file `BIZZTALK sao luu <ngày>.zip`. Đánh dấu **Kèm dữ liệu đã đọc** nếu muốn máy mới khỏi phải đọc lại tài liệu (file lớn hơn).
+- **Đổi máy / cài lại máy:** cài BIZZTALK → Cài đặt → **Khôi phục từ file…** → chọn file .zip. Dữ liệu cũ trên máy được tự lưu lại trước, nên chọn nhầm vẫn lấy lại được. API key của chế độ nâng cao không nằm trong file sao lưu — nhập lại nếu dùng.
+
 ## Cài đặt
 - **Hồ sơ của bạn:** sửa nghề/mục đích/cách trả lời bất cứ lúc nào.
 - **Thư mục theo dõi:** thêm/bỏ thư mục, xem trạng thái lập chỉ mục, tạm dừng.

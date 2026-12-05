@@ -12,8 +12,12 @@
     searchShortcut,
     searchShortcutError,
     setSearchShortcutOn,
+    textSize,
+    setTextSize,
+    type TextSize,
   } from "../stores/settings";
-  import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet } from "../bridge";
+  import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet, backupCreate, backupInspect, backupRestore, pickFolder, pickFilesOf, revealInFileManager, type BackupInfo, type BackupManifest } from "../bridge";
+  import { formatBytes } from "../format";
   import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
   import { onMount } from "svelte";
   import { t, locale, setLocale, type Locale } from "../i18n";
@@ -107,6 +111,48 @@
     } catch (e) {
       alwaysReady = !on;
       alwaysReadyErr = String(e);
+    }
+  }
+
+  // Backup & restore.
+  let bkIndex = $state(false);
+  let bkBusy = $state(false);
+  let bkDone = $state<BackupInfo | null>(null);
+  let bkErr = $state("");
+  let rsPath = $state("");
+  let rsInfo = $state<BackupManifest | null>(null);
+  async function doBackup(choose: boolean) {
+    bkErr = "";
+    bkDone = null;
+    const dir = choose ? await pickFolder() : undefined;
+    if (choose && !dir) return;
+    bkBusy = true;
+    try {
+      bkDone = await backupCreate(bkIndex, dir ?? undefined);
+    } catch (e) {
+      bkErr = String(e);
+    }
+    bkBusy = false;
+  }
+  async function pickRestore() {
+    bkErr = "";
+    const [p] = await pickFilesOf([{ name: "Bản sao lưu BIZZTALK", extensions: ["zip"] }], false);
+    if (!p) return;
+    try {
+      rsInfo = await backupInspect(p);
+      rsPath = p;
+    } catch (e) {
+      bkErr = String(e);
+    }
+  }
+  async function doRestore() {
+    bkBusy = true;
+    try {
+      await backupRestore(rsPath);
+      location.reload();
+    } catch (e) {
+      bkErr = String(e);
+      bkBusy = false;
     }
   }
 
@@ -268,7 +314,7 @@
 
     <section class="block">
       <div class="block-head">
-        <h2>{$t("set.language")}</h2>
+        <h2>{$t("set.display")}</h2>
       </div>
       <label class="row">
         <span class="label">{$t("set.languageDesc")}</span>
@@ -277,6 +323,15 @@
           <option value="en">English</option>
         </select>
       </label>
+      <div class="row">
+        <span class="label">{$t("set.textSize")}</span>
+        <div class="sizes" role="radiogroup" aria-label={$t("set.textSize")}>
+          {#each [["normal", "set.sizeNormal", 14], ["large", "set.sizeLarge", 16], ["xlarge", "set.sizeXLarge", 18]] as [v, k, px] (v)}
+            <button role="radio" aria-checked={$textSize === v} class="size" class:on={$textSize === v} style:font-size="{px}px" onclick={() => setTextSize(v as TextSize)}>{$t(k as string)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="disclaimer">{$t("set.textSizeHint")}</p>
     </section>
 
     {#if $appMode === "full"}
@@ -415,6 +470,41 @@
     </section>
     {/if}
 
+    <section class="block">
+      <div class="block-head"><h2>{$t("bk.title")}</h2></div>
+      <p class="disclaimer">{$t("bk.desc")}</p>
+      {#if $appMode === "full"}
+        <label class="row toggle">
+          <span>
+            <span class="label">{$t("bk.withIndex")}</span>
+            <span class="sub">{$t("bk.withIndexDesc")}</span>
+          </span>
+          <input type="checkbox" bind:checked={bkIndex} />
+        </label>
+      {/if}
+      <div class="about-row">
+        <button class="psave" onclick={() => doBackup(false)} disabled={bkBusy}>{bkBusy ? $t("bk.busy") : $t("bk.save")}</button>
+        <button class="refresh big" onclick={() => doBackup(true)} disabled={bkBusy}>{$t("bk.saveTo")}</button>
+        <button class="refresh big" onclick={pickRestore} disabled={bkBusy}>{$t("bk.restore")}</button>
+      </div>
+      {#if bkDone}
+        {@const d = bkDone}
+        <p class="bk-ok">{$t("bk.done", { size: formatBytes(d.size) })} <button class="linkish" onclick={() => revealInFileManager(d.path)}>{$t("bk.show")}</button></p>
+      {/if}
+      {#if rsInfo}
+        <div class="bk-confirm" role="alertdialog" aria-label={$t("bk.confirmTitle")}>
+          <b>{$t("bk.confirmTitle")}</b>
+          <p>{$t("bk.confirmBody", { date: rsInfo.created.split("-").reverse().join("/"), v: rsInfo.version })}{rsInfo.with_index ? " " + $t("bk.confirmIndex") : ""}</p>
+          <p class="sub">{$t("bk.confirmSafe")}</p>
+          <div class="about-row">
+            <button class="refresh big" onclick={() => { rsInfo = null; rsPath = ""; }} disabled={bkBusy}>{$t("bk.cancel")}</button>
+            <button class="psave" onclick={doRestore} disabled={bkBusy}>{bkBusy ? $t("bk.busy") : $t("bk.confirmGo")}</button>
+          </div>
+        </div>
+      {/if}
+      {#if bkErr}<p class="bk-err">{bkErr}</p>{/if}
+    </section>
+
     <section class="block about">
       <div class="block-head"><h2>{$t("about.title")}</h2></div>
       <p class="about-line">
@@ -459,6 +549,15 @@
   .mode-opt input { margin-top: 3px; accent-color: var(--accent); }
   .mode-opt .label { display: block; font-size: 13.5px; font-weight: 620; color: var(--ink); }
   .mode-opt .sub { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.45; }
+  .bk-ok { margin: 10px 0 0; font-size: 13px; color: var(--ok, #34c759); }
+  .bk-err { margin: 10px 0 0; font-size: 13px; color: var(--warn); }
+  .linkish { background: none; border: none; padding: 0; color: var(--accent); font-size: 13px; cursor: pointer; text-decoration: underline; }
+  .bk-confirm { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--bg); font-size: 13.5px; color: var(--ink); }
+  .bk-confirm p { margin: 6px 0; line-height: 1.5; }
+  .bk-confirm .sub { color: var(--ink-soft); font-size: 12.5px; }
+  .sizes { display: flex; gap: 6px; flex-wrap: wrap; }
+  .size { min-height: 36px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink-soft); cursor: pointer; }
+  .size.on { border-color: var(--accent); background: var(--accent-tint); color: var(--ink); font-weight: 640; }
   .about-line { margin: 0 0 6px; font-size: 13.5px; color: var(--ink); }
   .refresh.big { height: 34px; padding: 0 16px; font-size: 13px; }
   .about-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }

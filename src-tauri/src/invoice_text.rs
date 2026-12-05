@@ -228,7 +228,6 @@ pub fn fill_from_ai(inv: &mut Invoice, ai: &Invoice, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     const VAT: &str = "HÓA ĐƠN GIÁ TRỊ GIA TĂNG
 (VAT INVOICE)

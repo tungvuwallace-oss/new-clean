@@ -17,6 +17,7 @@ mod cloud;
 mod sensitive;
 mod invoice_text;
 mod openwith;
+mod backup;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -3896,6 +3897,82 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Folders holding the app's own settings files (the same folder on macOS/Windows).
+fn app_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for d in [app.path().app_data_dir(), app.path().app_config_dir()].into_iter().flatten() {
+        if !v.contains(&d) {
+            v.push(d);
+        }
+    }
+    v
+}
+
+/// Save everything worth keeping into one .zip in `dest_dir` (default: Documents).
+#[tauri::command(async)]
+fn backup_create(dest_dir: Option<String>, with_index: bool, app: tauri::AppHandle, state: State<AppState>) -> Result<backup::BackupInfo, String> {
+    let dir = match dest_dir {
+        Some(d) if !d.is_empty() => PathBuf::from(d),
+        _ => app.path().document_dir().map_err(|e| e.to_string())?,
+    };
+    let dest = tools::unique_path(&dir, &format!("BIZZTALK sao luu {}", backup::today()), "zip");
+    let guard = state.db.lock().unwrap();
+    let db = if with_index { guard.as_ref() } else { None };
+    backup::create(&dest, &app_dirs(&app), db, env!("CARGO_PKG_VERSION"), &backup::today())
+}
+
+/// What is inside a backup (shown before restoring).
+#[tauri::command(async)]
+fn backup_inspect(path: String) -> Result<backup::Manifest, String> {
+    backup::inspect(Path::new(&path))
+}
+
+/// Restore a backup. The current data is first saved to "Sao luu tu dong" inside the
+/// app's folder, so a mistaken restore can be undone. The screen reloads afterwards.
+#[tauri::command(async)]
+fn backup_restore(path: String, app: tauri::AppHandle, state: State<AppState>) -> Result<Vec<String>, String> {
+    use tauri_plugin_store::StoreExt;
+    let zip = PathBuf::from(&path);
+    let m = backup::inspect(&zip)?;
+    let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let safety_dir = data_dir.join("Sao luu tu dong");
+    fs::create_dir_all(&safety_dir).map_err(|e| e.to_string())?;
+    let mut guard = state.db.lock().unwrap();
+    let safety = tools::unique_path(&safety_dir, &format!("truoc khi khoi phuc {}", backup::today()), "zip");
+    backup::create(&safety, &app_dirs(&app), if m.with_index { guard.as_ref() } else { None }, env!("CARGO_PKG_VERSION"), &backup::today())?;
+    // Swap the search database while it is closed.
+    let db_tmp = state.global_db_path.with_extension("db.restore");
+    if m.with_index {
+        *guard = None;
+    }
+    let restored = backup::restore(&zip, &data_dir, m.with_index.then_some(db_tmp.as_path()));
+    if m.with_index {
+        if db_tmp.is_file() {
+            for ext in ["db-wal", "db-shm"] {
+                let _ = fs::remove_file(state.global_db_path.with_extension(ext));
+            }
+            let _ = fs::rename(&db_tmp, &state.global_db_path);
+        }
+        *guard = store::open_index(state.global_db_path.to_string_lossy().as_ref()).ok();
+    }
+    drop(guard);
+    let restored = restored?;
+    // Settings files already open in the app re-read the restored copy.
+    for name in &restored {
+        if name.ends_with(".json") {
+            if let Some(st) = app.get_store(name) {
+                let _ = st.reload();
+            }
+        }
+    }
+    if let Some(st) = app.try_state::<openwith::OpenState>() {
+        if let Ok(cfg) = app.path().app_config_dir() {
+            st.set_keep(openwith::load_keep_in_tray(&cfg));
+        }
+    }
+    Ok(restored)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // pdf-extract panics on many malformed/unusual PDFs (Identity-H, DeviceN,
@@ -4146,7 +4223,10 @@ pub fn run() {
             count_documents,
             take_opened_files,
             always_ready_get,
-            always_ready_set
+            always_ready_set,
+            backup_create,
+            backup_inspect,
+            backup_restore
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Personal Data Layer application")

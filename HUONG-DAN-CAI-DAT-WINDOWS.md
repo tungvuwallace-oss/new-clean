@@ -58,6 +58,11 @@ Mở **BIZZTALK** từ Start Menu. Lần đầu mở sẽ có màn hình thiết
 - Muốn **luôn** mở loại file đó bằng BIZZTALK: **Mở bằng → Chọn ứng dụng khác** → BIZZTALK → đánh dấu **Luôn dùng ứng dụng này**.
 - **Luôn sẵn sàng** (Cài đặt → Tìm file nhanh): app mở cùng Windows và nằm dưới khay hệ thống (góc phải thanh tác vụ), để phím tắt tìm file dùng được ngay. Bấm nút đóng chỉ ẩn cửa sổ; muốn thoát: chuột phải biểu tượng BIZZTALK dưới khay → **Thoát BIZZTALK**.
 
+## Chữ to hơn, sao lưu & đổi máy
+- **Cỡ chữ** (Cài đặt → Ngôn ngữ & cỡ chữ): Vừa / Lớn / Rất lớn. Phím tắt: `Ctrl +` phóng to, `Ctrl −` thu nhỏ, `Ctrl 0` về cỡ vừa.
+- **Sao lưu** (Cài đặt → Sao lưu & chuyển sang máy mới): bấm **Sao lưu vào Tài liệu** → có file `BIZZTALK sao luu <ngày>.zip`. Đánh dấu **Kèm dữ liệu đã đọc** nếu muốn máy mới khỏi phải đọc lại tài liệu (file lớn hơn).
+- **Đổi máy / cài lại máy:** cài BIZZTALK → Cài đặt → **Khôi phục từ file…** → chọn file .zip. Dữ liệu cũ trên máy được tự lưu lại trước, nên chọn nhầm vẫn lấy lại được. API key của chế độ nâng cao không nằm trong file sao lưu — nhập lại nếu dùng.
+
 ## Cài đặt
 - **Hồ sơ**, **Thư mục theo dõi** (thêm/bỏ, xem tiến trình từng thư mục), **Thiết lập lại trợ lý**.
 

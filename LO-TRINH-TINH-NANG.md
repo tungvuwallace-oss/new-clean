@@ -49,3 +49,6 @@ code lo cấu trúc, AI lo ngôn ngữ. Ba nhóm người dùng: sinh viên, vă
 - **Chỉ một cửa sổ:** mở app lần hai (hoặc "Mở bằng" khi app đang chạy) chỉ đưa cửa sổ cũ lên và chuyển file vào.
 - **Luôn sẵn sàng** (tắt mặc định): khởi động cùng máy, ẩn dưới khay; nút đóng chỉ ẩn; menu khay có Mở / Tìm file / Thoát.
 - **Kiểm tra bản mới** trong Cài đặt → Giới thiệu; workflow phát hành tự build 6 file cài.
+- **Cỡ chữ** Vừa / Lớn / Rất lớn cho cả app (phím Ctrl/⌘ + − 0), nhớ giữa các lần mở.
+- **Sao lưu & khôi phục** một file .zip (cuộc hỏi đáp, ghi chú, quy tắc, thẻ học, cài đặt; tuỳ chọn kèm dữ liệu đã đọc). Không bao giờ kèm API key. Trước khi khôi phục, dữ liệu hiện tại tự được lưu vào "Sao luu tu dong".
+- **Ghi chú được lưu lại** (trước đây tắt app là mất).

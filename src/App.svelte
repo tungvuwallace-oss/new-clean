@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { initSession } from "./lib/stores/session";
-  import { initSettings, appMode, applyAppMode } from "./lib/stores/settings";
+  import { initSettings, appMode, applyAppMode, textSizeKey } from "./lib/stores/settings";
   import { get } from "svelte/store";
   import { initLocale } from "./lib/i18n";
   import { refreshCapability } from "./lib/stores/capability";
@@ -49,6 +49,8 @@
     });
   });
 </script>
+
+<svelte:window onkeydown={(e) => textSizeKey(e)} />
 
 <QuickSearch />
 <div class="shell">
