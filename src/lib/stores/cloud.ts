@@ -25,6 +25,8 @@ export interface ConsentAsk {
   sources: string[];
   chars: number;
   question: string;
+  /** Earlier questions in this chat sent along so the model can follow up. */
+  turns: number;
   resolve: (ok: boolean) => void;
 }
 export const consentAsk = writable<ConsentAsk | null>(null);
@@ -39,15 +41,29 @@ export function sourceNames(contexts: { source: string }[]): string[] {
   return out;
 }
 
-export function askConsent(question: string, contexts: { text: string; source: string }[]): Promise<boolean> {
+/** Number of earlier questions inside a history block ("Người dùng: …" lines). */
+export function historyTurns(history: string): number {
+  return history.split("\n").filter((l) => l.startsWith("Người dùng:")).length;
+}
+
+/** The user said "Không gửi". Callers must stop, not try another path that asks again. */
+export class ConsentDeclined extends Error {
+  constructor() {
+    super("Bạn đã chọn không gửi — câu hỏi và tài liệu không rời khỏi máy.");
+    this.name = "ConsentDeclined";
+  }
+}
+
+export function askConsent(question: string, contexts: { text: string; source: string }[], history = ""): Promise<boolean> {
   const cfg = get(cloudCfg);
   return new Promise((resolve) => {
     consentAsk.set({
       host: cfg.host,
       model: cfg.model,
       sources: sourceNames(contexts),
-      chars: contexts.reduce((n, c) => n + c.text.length, 0) + question.length,
+      chars: contexts.reduce((n, c) => n + c.text.length, 0) + question.length + history.length,
       question,
+      turns: historyTurns(history),
       resolve: (ok) => {
         consentAsk.set(null);
         resolve(ok);
@@ -58,8 +74,6 @@ export function askConsent(question: string, contexts: { text: string; source: s
 
 /** Send to the cloud model after consent; throws a plain message if declined. */
 export async function cloudAsk(question: string, contexts: { text: string; source: string }[], history: string, summarize: boolean): Promise<string> {
-  if (!(await askConsent(question, contexts))) {
-    throw new Error("Bạn đã chọn không gửi — câu hỏi và tài liệu không rời khỏi máy.");
-  }
+  if (!(await askConsent(question, contexts, history))) throw new ConsentDeclined();
   return await cloudAnswer(question, contexts, history, summarize);
 }

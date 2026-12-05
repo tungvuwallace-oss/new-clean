@@ -13,25 +13,59 @@ pub struct Hit {
     pub why: String,
 }
 
-/// Runs of digits (spaces/dots/dashes inside a number are joined), with length.
+/// Runs of digits. A number written in groups ("0792 0300 1234", "4111-1111-1111-1111",
+/// "024 567 891") is joined, but only when every group has 3–5 digits and one space or dash
+/// separates them. Dots are never joined: "15.230.000" is money, not an account number, and
+/// two numbers that merely sit next to each other ("năm 2024, 30 người") stay apart.
 fn digit_runs(raw: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
+    // (digits, separator that followed them)
+    let mut groups: Vec<(String, Option<char>)> = Vec::new();
     let chars: Vec<char> = raw.chars().collect();
-    for (i, c) in chars.iter().enumerate() {
-        if c.is_ascii_digit() {
-            cur.push(*c);
-        } else if (*c == ' ' || *c == '.' || *c == '-') && !cur.is_empty() && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()) {
-            // "0792 0300 1234" or "1234-5678-…": keep going only for grouped numbers
+    let mut i = 0;
+    while i < chars.len() {
+        if !chars[i].is_ascii_digit() {
+            i += 1;
             continue;
-        } else if !cur.is_empty() {
-            out.push(std::mem::take(&mut cur));
         }
+        let mut g = String::new();
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            g.push(chars[i]);
+            i += 1;
+        }
+        let sep = match (chars.get(i), chars.get(i + 1)) {
+            (Some(&c), Some(n)) if (c == ' ' || c == '-') && n.is_ascii_digit() => Some(c),
+            _ => None,
+        };
+        groups.push((g, sep));
     }
-    if !cur.is_empty() {
-        out.push(cur);
+    let grouped = |g: &str| (3..=5).contains(&g.len());
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < groups.len() {
+        // Extend a chain while the separator stays the same and every group looks like a block.
+        let mut end = k;
+        while groups[end].1.is_some()
+            && end + 1 < groups.len()
+            && grouped(&groups[end].0)
+            && grouped(&groups[end + 1].0)
+            && (end == k || groups[end].1 == groups[k].1)
+        {
+            end += 1;
+        }
+        out.push(groups[k..=end].iter().map(|g| g.0.as_str()).collect::<String>());
+        k = end + 1;
     }
     out
+}
+
+/// The first number of `a..=b` digits written right after one of the `labels` (folded text).
+fn number_after(t: &str, labels: &[&str], a: usize, b: usize) -> Option<String> {
+    labels.iter().find_map(|l| {
+        t.match_indices(l).find_map(|(i, _)| {
+            let near: String = t[i + l.len()..].chars().take(40).collect();
+            digit_runs(&near).into_iter().find(|r| r.len() >= a && r.len() <= b)
+        })
+    })
 }
 
 fn mask(n: &str) -> String {
@@ -137,7 +171,8 @@ pub fn detect(text: &str) -> Option<Hit> {
         }
     }
     if let Some(k) = any(&t, &["sao ke tai khoan", "sao ke giao dich", "sao ke", "account statement", "bank statement"]) {
-        if let (Some(b), Some(n)) = (any(&t, &["so du", "balance"]), with_len(8, 16)) {
+        let acct = number_after(&t, &["so tai khoan", "so tk", " stk", "account no", "account number"], 8, 16);
+        if let (Some(b), Some(n)) = (any(&t, &["so du", "balance"]), acct) {
             return hit("Sao kê ngân hàng", format!("Có chữ “{}”, “{}” và số tài khoản ({})", vn(k), vn(b), mask(&n)));
         }
     }
@@ -215,5 +250,12 @@ mod tests {
         assert_eq!(kind("Hướng dẫn làm hộ chiếu: lệ phí 200.000 đồng, 8 ngày làm việc."), None);
         assert_eq!(kind("Biên bản họp: doanh thu quý 3 đạt 18,6 tỷ; số dư công nợ 2,1 tỷ."), None);
         assert_eq!(kind("Đặt mật khẩu dài ít nhất 8 ký tự."), None);
+        // A balance or two separate numbers must not pass for an account number.
+        assert_eq!(kind("Sao kê chi tiêu tháng 10\nSố dư: 15.230.000 đồng, 12 345 giao dịch"), None);
+        assert_eq!(kind("Sao kê: số dư 25000000"), None, "no account label");
+        assert_eq!(digit_runs("15.230.000"), vec!["15", "230", "000"]);
+        assert_eq!(digit_runs("năm 2024 30 người"), vec!["2024", "30"]);
+        assert_eq!(digit_runs("4111 1111 1111 1111"), vec!["4111111111111111"]);
+        assert_eq!(digit_runs("1234 5678-9012"), vec!["12345678", "9012"], "mixed separators stay apart");
     }
 }

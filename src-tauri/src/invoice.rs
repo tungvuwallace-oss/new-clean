@@ -176,12 +176,25 @@ fn collect_xml(inputs: &[PathBuf]) -> Vec<PathBuf> {
 /// Optional AI helper for PDF/photo invoices (Full): text → fields.
 pub type AiFill<'a> = Option<&'a (dyn Fn(&str) -> Option<Invoice> + Sync)>;
 
+const MAX_PICTURE_CHARS: usize = 12_000;
+
 fn read_picture(f: &Path, ai: AiFill) -> Result<Invoice, String> {
     let ex = crate::extract::extract_text(&f.to_string_lossy());
     if !ex.ok {
         return Err(ex.error.unwrap_or_else(|| "Không đọc được chữ".into()));
     }
-    let text: String = ex.blocks.iter().take(6).map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+    // Cap by characters, not blocks: a photo/PDF splits into many short paragraphs and the
+    // totals usually sit near the bottom of page 1.
+    let mut text = String::new();
+    for b in &ex.blocks {
+        if text.chars().count() >= MAX_PICTURE_CHARS {
+            break;
+        }
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&b.text);
+    }
     let mut inv = crate::invoice_text::parse_invoice_text(&text);
     if let (Some(fill), Ok(i)) = (ai, inv.as_mut()) {
         if i.number.is_empty() || i.date.is_empty() || i.seller_tax.is_empty() || i.before_tax == 0.0 {
@@ -191,6 +204,15 @@ fn read_picture(f: &Path, ai: AiFill) -> Result<Invoice, String> {
         }
     }
     inv
+}
+
+/// Same seller + series + number seen before. Without a number (often a PDF/photo we
+/// could not read fully) two invoices cannot be told apart, so none is ever dropped.
+fn is_duplicate(seen: &mut HashSet<(String, String, String)>, inv: &Invoice) -> bool {
+    if inv.number.trim().is_empty() {
+        return false;
+    }
+    !seen.insert((inv.seller_tax.clone(), inv.series.clone(), inv.number.clone()))
 }
 
 /// Parse, file and summarise invoices into a new folder next to the first input.
@@ -227,8 +249,7 @@ pub fn organize_with(inputs: &[PathBuf], on_progress: Progress, ai: AiFill) -> R
             }
         };
         inv.source = f.to_string_lossy().to_string();
-        let key = (inv.seller_tax.clone(), inv.series.clone(), inv.number.clone());
-        if !seen.insert(key) {
+        if is_duplicate(&mut seen, &inv) {
             rep.duplicates += 1;
             continue;
         }
@@ -399,6 +420,16 @@ pub(crate) mod tests {
 <TToan><TgTCThue>1000000</TgTCThue><TgTThue>80000</TgTThue><TgTTTBSo>{total}</TgTTTBSo><TgTTTBChu>Một triệu tám mươi nghìn đồng</TgTTTBChu></TToan></NDHDon></DLHDon>
 <MCCQT>00A1B2C3D4E5F6</MCCQT></HDon>"#
         )
+    }
+
+    #[test]
+    fn invoices_without_a_number_are_never_merged() {
+        let mut seen = HashSet::new();
+        let a = Invoice { seller_tax: "0303".into(), total: 100_000.0, ..Default::default() };
+        let b = Invoice { seller_tax: "0303".into(), total: 250_000.0, ..Default::default() };
+        assert!(!is_duplicate(&mut seen, &a) && !is_duplicate(&mut seen, &b));
+        let n = Invoice { seller_tax: "0303".into(), number: "12".into(), ..Default::default() };
+        assert!(!is_duplicate(&mut seen, &n) && is_duplicate(&mut seen, &n));
     }
 
     #[test]

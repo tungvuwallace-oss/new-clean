@@ -2843,7 +2843,7 @@ fn query_facts(query: String, fact_type: Option<String>, scope: Option<String>, 
     };
     let allow = scope_filter(db, &state, &scope);
     // Retrieve evidence chunks, honoring scope isolation, then pull facts.
-    let hits: Vec<SearchHit> = retrieve_scored(db, qemb.as_deref(), q, 120)
+    let hits: Vec<SearchHit> = retrieve_scored(db, qemb.as_deref(), q, 120, allow.as_ref())
         .into_iter()
         .map(|(_, h)| h)
         .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
@@ -3662,16 +3662,30 @@ fn retrieve_scored(
     qemb: Option<&[f32]>,
     q: &str,
     limit: usize,
+    allow: Option<&std::collections::HashSet<i64>>,
 ) -> Vec<(f64, SearchHit)> {
     use std::collections::{HashMap, HashSet};
-    let vec_hits = qemb.map(|e| store::knn(db, e, 30).unwrap_or_default()).unwrap_or_default();
+    // Scope (a session's documents) is applied BEFORE the caps, fusion and relevance
+    // floor: otherwise other documents fill the top 30 and the session's own get cut.
+    let (vec_k, kw_k) = (30, if qemb.is_some() { 30 } else { 60 });
+    let widen = if allow.is_some() { 12 } else { 1 };
+    let mut vec_hits = qemb.map(|e| store::knn(db, e, vec_k * widen).unwrap_or_default()).unwrap_or_default();
     // Step 6: accent-free keyword query against the folded index.
     let fts_q = rerank::fts_query(q);
-    let fts_hits = if fts_q.is_empty() {
+    let mut fts_hits = if fts_q.is_empty() {
         Vec::new()
     } else {
-        store::fts_search(db, &fts_q, if qemb.is_some() { 30 } else { 60 }).unwrap_or_default()
+        store::fts_search(db, &fts_q, kw_k * widen).unwrap_or_default()
     };
+    if let Some(allow) = allow {
+        let ids: Vec<i64> = vec_hits.iter().map(|x| x.0).chain(fts_hits.iter().copied()).collect();
+        let doc_of = store::chunk_docs(db, &ids).unwrap_or_default();
+        let ok = |id: &i64| doc_of.get(id).is_some_and(|d| allow.contains(d));
+        vec_hits.retain(|(id, _)| ok(id));
+        fts_hits.retain(ok);
+        vec_hits.truncate(vec_k);
+        fts_hits.truncate(kw_k);
+    }
     let k = 60.0f64;
     // Weight semantic (vector) higher than keyword. Keyword matches on common
     // Vietnamese content words ("hồ sơ", "nộp") otherwise inflate semantically
@@ -3789,15 +3803,12 @@ fn search(
         None => return Err("Chưa mở được chỉ mục".to_string()),
     };
     let allow = scope_filter(db, &state, &scope);
-    // When filtering by session, over-fetch so the post-filter still fills the
-    // requested limit. Scope isolation is ABSOLUTE — a doc outside the session
-    // is never returned even if its vector is more similar.
-    let fetch = if allow.is_some() { limit * 6 + 20 } else { limit };
-    let hits = retrieve_scored(db, qemb.as_deref(), q, fetch)
+    // Scope isolation is ABSOLUTE — a doc outside the session is never returned even
+    // if its vector is more similar (filtered inside retrieval, and checked again here).
+    let hits = retrieve_scored(db, qemb.as_deref(), q, limit, allow.as_ref())
         .into_iter()
         .map(|(_, h)| h)
         .filter(|h| allow.as_ref().map(|s| s.contains(&h.doc_id)).unwrap_or(true))
-        .take(limit)
         .collect();
     Ok(hits)
 }

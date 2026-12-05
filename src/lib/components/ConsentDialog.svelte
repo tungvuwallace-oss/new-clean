@@ -22,6 +22,7 @@
         <dt>Câu hỏi</dt><dd>“{a.question.length > 140 ? a.question.slice(0, 140) + "…" : a.question}”</dd>
         <dt>Kèm đoạn trích từ</dt>
         <dd>{#if a.sources.length}{a.sources.slice(0, 6).join(", ")}{a.sources.length > 6 ? ` và ${a.sources.length - 6} file khác` : ""}{:else}không có tài liệu{/if}</dd>
+        {#if a.turns > 0}<dt>Kèm hội thoại</dt><dd>{a.turns} lượt hỏi đáp trước trong cuộc trò chuyện này</dd>{/if}
         <dt>Tổng cộng</dt><dd>khoảng {fmt(a.chars)} ký tự</dd>
       </dl>
       <p class="note">Nội dung sẽ rời khỏi máy và được xử lý theo chính sách của nhà cung cấp mà bạn đã đăng ký. Mỗi câu hỏi đều được hỏi lại như thế này. Đừng gửi giấy tờ có số CCCD, tài khoản ngân hàng nếu không cần.</p>

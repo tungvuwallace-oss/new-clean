@@ -145,7 +145,7 @@ pub fn run_search(db: &rusqlite::Connection, qemb: &dyn Fn(&str) -> Option<Vec<f
     for q in qs.iter().filter(|q| q.tai_lieu.is_some()) {
         let want_doc = q.tai_lieu.as_deref().unwrap();
         let e = qemb(&q.hoi);
-        let hits = retrieve_scored(db, e.as_deref(), &q.hoi, 10);
+        let hits = retrieve_scored(db, e.as_deref(), &q.hoi, 10, None);
         let rank = hits.iter().position(|(_, h)| {
             let t = norm(&format!("{} {}", h.text, h.parent_text));
             h.doc_name == want_doc && q.chua.iter().all(|c| t.contains(&norm(c)))
@@ -250,6 +250,24 @@ mod tests {
         let _ = (r.top1, r.mrr);
     }
 
+    /// Session scope is applied before the caps: a session holding one document still
+    /// finds it for a generic query that matches many other documents better.
+    #[test]
+    fn session_scope_filters_before_cutting() {
+        let db = build_index("scope", None);
+        let docs: Vec<(i64, String)> = {
+            let mut st = db.prepare("SELECT id, name FROM documents ORDER BY id").unwrap();
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().flatten().collect()
+        };
+        assert!(docs.len() >= 5);
+        for (id, name) in &docs {
+            let allow: std::collections::HashSet<i64> = [*id].into();
+            let hits = retrieve_scored(&db, None, "số tiền ngày tháng năm filter", 5, Some(&allow));
+            assert!(hits.iter().all(|(_, h)| h.doc_id == *id), "{name}: leaked another document");
+            assert!(!hits.is_empty(), "{name}: its own chunks were cut by other documents");
+        }
+    }
+
     /// Full flavor: keyword + vector. Run on a machine with the embedding model:
     /// BZ_EVAL_VECTOR=1 cargo test --lib eval_search_vector -- --ignored --nocapture
     #[cfg(feature = "ai")]
@@ -274,7 +292,7 @@ mod tests {
         let mut rows = Vec::new();
         let (mut ok, mut ok_no, mut n_no, mut invented, mut n) = (0, 0, 0, 0, 0);
         for q in questions() {
-            let hits = retrieve_scored(&db, None, &q.hoi, 5);
+            let hits = retrieve_scored(&db, None, &q.hoi, 5, None);
             let ctx: Vec<llm::ContextItem> = hits
                 .iter()
                 .map(|(_, h)| llm::ContextItem { text: if h.parent_text.is_empty() { h.text.clone() } else { h.parent_text.clone() }, source: h.doc_name.clone() })

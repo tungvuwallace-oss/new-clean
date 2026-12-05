@@ -7,7 +7,7 @@ import { roleHint } from "./work";
 import { blocksToText, splitParts, isSummaryRequest, isFollowUp, historyText, noTextReason, FULL_BUDGET, profileContext, type DocText } from "./docread";
 import { summarizeDocuments, profilesFor } from "./summaries";
 import { citeHints, ensureMetas } from "./library";
-import { cloudOn, cloudAsk, cloudCfg } from "./cloud";
+import { cloudOn, cloudAsk, cloudCfg, ConsentDeclined } from "./cloud";
 
 /** Step 6: local model, or — when the user turned on advanced mode — their own
  *  cloud model after a consent dialog. */
@@ -361,8 +361,13 @@ async function sendMessageInner(query: string): Promise<void> {
           patch({ loading: false, ai: true, text: ans, hits: [], cloud: cloudTag() });
           return;
         }
-      } catch {
-        /* fall through to normal retrieval */
+      } catch (e) {
+        // Declined → stop here; retrieval would only ask the same question again.
+        if (e instanceof ConsentDeclined) {
+          patch({ loading: false, ai: false, text: "", error: errMsg(e) });
+          return;
+        }
+        /* otherwise fall through to normal retrieval */
       }
     }
   }

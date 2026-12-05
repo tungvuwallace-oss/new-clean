@@ -36,11 +36,24 @@ pub fn host_of(url: &str) -> String {
     rest.split(['/', '?', '#']).next().unwrap_or("").split('@').next_back().unwrap_or("").to_lowercase()
 }
 
+/// The host without its port: "localhost:1234" → "localhost", "[::1]:8080" → "[::1]".
+fn bare_host(host: &str) -> &str {
+    if host.starts_with('[') {
+        return host.split(']').next().map(|h| &host[..h.len() + 1]).unwrap_or(host);
+    }
+    host.split(':').next().unwrap_or(host)
+}
+
+/// A service on this very computer — exact names only, so "localhost.evil.com" is not local.
+pub fn is_local(url: &str) -> bool {
+    matches!(bare_host(&host_of(url)), "localhost" | "127.0.0.1" | "[::1]")
+}
+
 /// https only — except a service on this computer (LM Studio, llama.cpp server).
 pub fn check_url(url: &str) -> Result<String, String> {
     let u = url.trim().trim_end_matches('/').to_string();
     let host = host_of(&u);
-    let local = host.starts_with("localhost") || host.starts_with("127.0.0.1");
+    let local = is_local(&u);
     if host.is_empty() || !(u.starts_with("https://") || (local && u.starts_with("http://"))) {
         return Err("Địa chỉ API phải bắt đầu bằng https:// (hoặc http://localhost cho máy chủ trên chính máy này).".into());
     }
@@ -54,7 +67,7 @@ pub fn load(config_dir: &Path) -> Option<CloudConfig> {
 
 pub fn public(cfg: Option<&CloudConfig>) -> CloudPublic {
     match cfg {
-        Some(c) if !c.key.is_empty() || host_of(&c.base_url).starts_with("localhost") || host_of(&c.base_url).starts_with("127.0.0.1") => CloudPublic {
+        Some(c) if !c.key.is_empty() || is_local(&c.base_url) => CloudPublic {
             configured: true,
             base_url: c.base_url.clone(),
             host: host_of(&c.base_url),
@@ -72,7 +85,15 @@ pub fn save(config_dir: &Path, base_url: &str, model: &str, key: &str) -> Result
         return Err("Hãy nhập tên mô hình (VD: gpt-4o-mini).".into());
     }
     let old = load(config_dir).unwrap_or_default();
-    let key = if key.trim().is_empty() { old.key } else { key.trim().to_string() };
+    // Keep the old key only for the same service: a key must never travel to another host.
+    let same_host = !old.base_url.is_empty() && host_of(&old.base_url) == host_of(&base_url);
+    let key = if !key.trim().is_empty() {
+        key.trim().to_string()
+    } else if same_host {
+        old.key
+    } else {
+        String::new()
+    };
     let cfg = CloudConfig { base_url, model: model.trim().to_string(), key };
     std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
     let p = config_path(config_dir);
@@ -145,7 +166,14 @@ mod tests {
         // Empty key on re-save keeps the old one.
         save(&dir, "https://api.openai.com/v1", "gpt-4.1-mini", "").unwrap();
         assert_eq!(load(&dir).unwrap().key, "sk-test-123");
+        // Changing the service with an empty key box must not carry the old key along.
+        save(&dir, "https://api.other-ai.example/v1", "m", "").unwrap();
+        assert_eq!(load(&dir).unwrap().key, "", "old key never sent to a new host");
         assert!(save(&dir, "http://localhost:1234/v1", "local", "").is_ok(), "local server over http is fine");
+        assert!(save(&dir, "http://[::1]:8080/v1", "local", "").is_ok());
+        for bad in ["http://localhost.evil.com/v1", "http://127.0.0.1.nip.io/v1", "http://localhostx:80/v1"] {
+            assert!(check_url(bad).is_err(), "{bad} is not this computer");
+        }
         clear(&dir);
         assert!(!public(load(&dir).as_ref()).configured);
         std::fs::remove_dir_all(&dir).ok();

@@ -8,6 +8,16 @@
 use crate::invoice::Invoice;
 use crate::vault::plain;
 
+use std::sync::LazyLock;
+use regex::Regex;
+
+static RE_MONEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{1,2})?|\d{4,}").unwrap());
+static RE_TAX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{10}(?:-\d{3})?|\d{12}|\d{13})\b").unwrap());
+static RE_SERIES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([0-9]?[A-Z][0-9]{2}[A-Z]{3}|[0-9]?[A-Z0-9]{2}/[0-9]{2}[A-Z])\b").unwrap());
+static RE_NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,8})\b").unwrap());
+static RE_DIGITS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+").unwrap());
+static RE_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b").unwrap());
+
 /// Fold for label matching: lower-case, no accents, single spaces.
 fn fold(s: &str) -> String {
     plain(s).split_whitespace().collect::<Vec<_>>().join(" ")
@@ -25,7 +35,7 @@ fn value_of(line: &str) -> String {
 
 /// Money on a line: the LAST number with ≥ 4 digits ("1.080.000", "1,080,000", "1.080.000,50").
 pub fn money(line: &str) -> Option<f64> {
-    let re = regex::Regex::new(r"\d{1,3}(?:[.,\s]\d{3})+(?:[.,]\d{1,2})?|\d{4,}").unwrap();
+    let re = &*RE_MONEY;
     let m = re.find_iter(line).last()?.as_str().to_string();
     // Decimal part: a final separator followed by 1–2 digits.
     let (int, dec) = match m.rfind([',', '.']) {
@@ -39,7 +49,7 @@ pub fn money(line: &str) -> Option<f64> {
 }
 
 fn tax_code(line: &str) -> Option<String> {
-    let re = regex::Regex::new(r"\b(\d{10}(?:-\d{3})?|\d{12}|\d{13})\b").unwrap();
+    let re = &*RE_TAX;
     // OCR often spaces the digits of a tax code: "0 1 0 1 2 3 4 5 6 7".
     let squeezed: String = value_of(line).chars().filter(|c| !c.is_whitespace()).collect();
     re.find(&squeezed).or_else(|| re.find(line)).map(|m| m.as_str().to_string())
@@ -63,10 +73,11 @@ pub fn parse_invoice_text(text: &str) -> Result<Invoice, String> {
     };
     let mut seller_at = None;
     let mut buyer_at = None;
+    let mut total_explicit = false;
     for (i, f) in folded.iter().enumerate() {
         // Series “Ký hiệu (Serial): 1C24TAA” (not “Ký hiệu mẫu số”).
         if inv.series.is_empty() && f.starts_with("ky hieu") && !f.starts_with("ky hieu mau") {
-            let re = regex::Regex::new(r"\b([0-9]?[A-Z][0-9]{2}[A-Z]{3}|[0-9]?[A-Z0-9]{2}/[0-9]{2}[A-Z])\b").unwrap();
+            let re = &*RE_SERIES;
             if let Some(m) = re.find(&next_value(i)).or_else(|| re.find(lines[i])) {
                 let s = m.as_str();
                 // Circular 78: the leading digit is the form number (1 = VAT invoice).
@@ -83,13 +94,13 @@ pub fn parse_invoice_text(text: &str) -> Result<Invoice, String> {
         }
         // Number “Số (No.): 00000123” — not “Số tài khoản”, “Số tiền”, “Số lượng”.
         if inv.number.is_empty() && (f.starts_with("so (no") || f.starts_with("so hoa don") || f == "so:" || f.starts_with("so:") || f.starts_with("so hd")) {
-            let re = regex::Regex::new(r"\b(\d{1,8})\b").unwrap();
+            let re = &*RE_NUMBER;
             if let Some(m) = re.find(&value_of(lines[i])) {
                 inv.number = m.as_str().to_string();
             }
         }
         if inv.date.is_empty() && f.contains("ngay") && f.contains("thang") && f.contains("nam") {
-            let re = regex::Regex::new(r"\d+").unwrap();
+            let re = &*RE_DIGITS;
             let after = &f[f.find("ngay").unwrap()..];
             let nums: Vec<u32> = re.find_iter(after).filter_map(|m| m.as_str().parse().ok()).collect();
             if nums.len() >= 3 && (1..=31).contains(&nums[0]) && (1..=12).contains(&nums[1]) && nums[2] >= 2000 {
@@ -97,7 +108,7 @@ pub fn parse_invoice_text(text: &str) -> Result<Invoice, String> {
             }
         }
         if inv.date.is_empty() && (f.starts_with("ngay") || f.contains("ngay lap") || f.contains("date")) {
-            let re = regex::Regex::new(r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\b").unwrap();
+            let re = &*RE_DATE;
             if let Some(c) = re.captures(lines[i]) {
                 inv.date = format!("{}-{:0>2}-{:0>2}", &c[3], &c[2], &c[1]);
             }
@@ -108,7 +119,9 @@ pub fn parse_invoice_text(text: &str) -> Result<Invoice, String> {
                 inv.cqt_code = v;
             }
         }
-        if seller_at.is_none() && (f.starts_with("don vi ban hang") || f.starts_with("ten nguoi ban") || f.starts_with("nguoi ban") || f.starts_with("ten don vi ban") || f.starts_with("dvbh")) {
+        // “Người bán hàng (Ký, ghi rõ họ tên)” is the signature box, not the seller.
+        let signature = f.contains("(ky") || f.contains("ky,") || f.contains("ky ghi ro") || f.contains("signature");
+        if seller_at.is_none() && !signature && (f.starts_with("don vi ban hang") || f.starts_with("ten nguoi ban") || f.starts_with("nguoi ban") || f.starts_with("ten don vi ban") || f.starts_with("dvbh")) {
             let v = next_value(i);
             if !v.is_empty() {
                 inv.seller = v;
@@ -143,8 +156,18 @@ pub fn parse_invoice_text(text: &str) -> Result<Invoice, String> {
         if inv.tax == 0.0 && (f.contains("tien thue gtgt") || f.starts_with("tien thue") || f.starts_with("thue gtgt")) && !f.contains("thue suat gtgt:") {
             inv.tax = amount().unwrap_or(0.0);
         }
-        if inv.total == 0.0 && (f.contains("tong tien thanh toan") || f.contains("tong cong tien thanh toan") || f.contains("tong thanh toan") || f.starts_with("tong cong")) {
-            inv.total = amount().unwrap_or(0.0);
+        // “Tổng tiền thanh toán” wins; a bare “Tổng cộng” is only a fallback, and
+        // “Tổng cộng tiền hàng” is the subtotal.
+        let explicit_total = f.contains("tong tien thanh toan") || f.contains("tong cong tien thanh toan") || f.contains("tong thanh toan");
+        let loose_total = f.starts_with("tong cong") && !f.contains("tien hang") && !f.contains("truoc thue");
+        if !total_explicit && (explicit_total || (loose_total && inv.total == 0.0)) {
+            if let Some(v) = amount() {
+                inv.total = v;
+                total_explicit = explicit_total;
+            }
+        }
+        if inv.before_tax == 0.0 && f.starts_with("tong cong tien hang") {
+            inv.before_tax = amount().unwrap_or(0.0);
         }
     }
     if inv.seller.is_empty() || inv.total <= 0.0 {
@@ -258,6 +281,17 @@ Số tiền viết bằng chữ: Ba triệu bảy trăm tám mươi nghìn đồ
         assert!(parse_invoice_text("Biên bản họp quý 3").is_err());
         assert_eq!(money("Tổng: 1,080,000"), Some(1_080_000.0));
         assert_eq!(money("Total 12.500,50"), Some(12_500.5));
+    }
+
+    #[test]
+    fn subtotal_and_signature_box_are_not_mistaken() {
+        let t = "HOÁ ĐƠN BÁN HÀNG\nNgười bán hàng (Ký, ghi rõ họ tên)\nNguyễn Văn Ký\nĐơn vị bán hàng: CỬA HÀNG AN PHÚ\nTổng cộng tiền hàng: 1.000.000\nTiền thuế GTGT: 80.000\nTổng cộng: 1.080.000\nTổng tiền thanh toán: 1.080.000";
+        let i = parse_invoice_text(t).unwrap();
+        assert_eq!(i.seller, "CỬA HÀNG AN PHÚ");
+        assert_eq!((i.before_tax, i.total), (1_000_000.0, 1_080_000.0));
+        // A bare "Tổng cộng" still works when nothing better is written.
+        let i = parse_invoice_text("Hoá đơn\nĐơn vị bán hàng: A\nTổng cộng: 250.000").unwrap();
+        assert_eq!(i.total, 250_000.0);
     }
 
     #[test]

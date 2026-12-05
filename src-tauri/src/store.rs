@@ -399,6 +399,18 @@ pub fn fts_search(conn: &Connection, query: &str, k: usize) -> rusqlite::Result<
     Ok(rows.filter_map(|r| r.ok()).collect())
 }
 
+/// chunk id → document id, for many chunks in one query.
+pub fn chunk_docs(conn: &Connection, ids: &[i64]) -> rusqlite::Result<std::collections::HashMap<i64, i64>> {
+    let mut out = std::collections::HashMap::new();
+    for part in ids.chunks(500) {
+        let marks = vec!["?"; part.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT id, doc_id FROM chunks WHERE id IN ({marks})"))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(part.iter()), |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        out.extend(rows.filter_map(|r| r.ok()));
+    }
+    Ok(out)
+}
+
 /// (documents, chunks) counts.
 pub fn stats(conn: &Connection) -> rusqlite::Result<(i64, i64)> {
     let docs: i64 = conn.query_row("SELECT COUNT(*) FROM documents", [], |r| r.get(0))?;
