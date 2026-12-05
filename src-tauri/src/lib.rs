@@ -928,39 +928,108 @@ struct ZaloFolder {
     path: String,
     /// Bytes (best effort; capped walk).
     size: u64,
+    /// What to show: "Zalo – tài khoản …6290" (Mac) or "Zalo Received Files".
+    label: String,
 }
 
-/// Folders where Zalo PC saves files received in chats ("Zalo Received
-/// Files"). Only these user-visible copies are offered for clean-up — never
-/// Zalo's own app data (messages database), which lives elsewhere.
+/// Total bytes under `dir` (no symlinks; stops after `cap` entries).
+fn dir_size(dir: &Path, cap: usize) -> u64 {
+    let mut total = 0u64;
+    let mut seen = 0usize;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&d) else { continue };
+        for e in rd.flatten() {
+            seen += 1;
+            if seen > cap {
+                return total;
+            }
+            let Ok(ft) = e.file_type() else { continue };
+            if ft.is_dir() {
+                stack.push(e.path());
+            } else if ft.is_file() {
+                total += e.metadata().map(|m| m.len()).unwrap_or(0);
+            }
+        }
+    }
+    total
+}
+
+/// Where Zalo PC keeps files received in chats, under `home`:
+/// - Windows: "Zalo Received Files" (Documents, Downloads, OneDrive…);
+/// - Mac: ~/Library/Application Support/ZaloData/media/<account>/ZaloDownloads,
+///   one folder per Zalo account signed in on this Mac.
+/// Only these download folders — never Zalo's messages database.
+fn zalo_candidates(home: &Path) -> Vec<(PathBuf, String)> {
+    let win = "Zalo Received Files".to_string();
+    let mut cands: Vec<(PathBuf, String)> = ["Documents", "Downloads", "", "Desktop"]
+        .iter()
+        .map(|d| (if d.is_empty() { home.to_path_buf() } else { home.join(d) }.join("Zalo Received Files"), win.clone()))
+        .collect();
+    if let Ok(rd) = fs::read_dir(home) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("OneDrive") {
+                cands.push((e.path().join("Documents").join("Zalo Received Files"), win.clone()));
+            }
+        }
+    }
+    let media = home.join("Library").join("Application Support").join("ZaloData").join("media");
+    if let Ok(rd) = fs::read_dir(&media) {
+        for e in rd.flatten() {
+            let id = e.file_name().to_string_lossy().to_string();
+            let tail: String = id.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+            cands.push((e.path().join("ZaloDownloads"), format!("Zalo – tài khoản …{tail}")));
+        }
+    }
+    cands
+}
+
 #[tauri::command(async)]
 fn zalo_folders(app: tauri::AppHandle) -> Vec<ZaloFolder> {
     let home = match app.path().home_dir() {
         Ok(h) => h,
         Err(_) => return Vec::new(),
     };
-    let mut cands = vec![
-        home.join("Documents").join("Zalo Received Files"),
-        home.join("Downloads").join("Zalo Received Files"),
-        home.join("Zalo Received Files"),
-        home.join("Desktop").join("Zalo Received Files"),
-    ];
-    // OneDrive-redirected Documents on Windows.
-    if let Ok(rd) = fs::read_dir(&home) {
-        for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with("OneDrive") {
-                cands.push(e.path().join("Documents").join("Zalo Received Files"));
-            }
-        }
-    }
+    zalo_found(&home)
+}
+
+fn zalo_found(home: &Path) -> Vec<ZaloFolder> {
     let mut out: Vec<ZaloFolder> = Vec::new();
-    for c in cands {
+    for (c, label) in zalo_candidates(home) {
         if c.is_dir() && !out.iter().any(|o| Path::new(&o.path) == c.as_path()) {
-            let size = cleaner::scan(&c.to_string_lossy(), 20_000).files.iter().map(|f| f.size).sum();
-            out.push(ZaloFolder { path: c.to_string_lossy().to_string(), size });
+            let size = dir_size(&c, 400_000);
+            out.push(ZaloFolder { path: c.to_string_lossy().to_string(), size, label });
         }
     }
+    // Biggest first: "dọn Zalo" opens the one worth cleaning.
+    out.sort_by(|a, b| b.size.cmp(&a.size));
     out
+}
+
+#[cfg(test)]
+mod zalo_tests {
+    use super::*;
+
+    #[test]
+    fn finds_zalo_downloads_on_mac_and_windows() {
+        let home = std::env::temp_dir().join(format!("bz-zalo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let media = home.join("Library/Application Support/ZaloData/media");
+        fs::create_dir_all(media.join("1561721025701066290/ZaloDownloads/2025-10")).unwrap();
+        fs::write(media.join("1561721025701066290/ZaloDownloads/2025-10/bao-gia.pdf"), vec![0u8; 5000]).unwrap();
+        fs::create_dir_all(media.join("2131595643366256826/ZaloDownloads")).unwrap();
+        fs::write(media.join("2131595643366256826/ZaloDownloads/a.jpg"), vec![0u8; 100]).unwrap();
+        fs::create_dir_all(media.join("999/Thumbs")).unwrap(); // no ZaloDownloads → ignored
+        // The messages database next to media is never offered.
+        fs::create_dir_all(home.join("Library/Application Support/ZaloData/Partitions/zalo")).unwrap();
+        fs::create_dir_all(home.join("Documents/Zalo Received Files")).unwrap();
+        let f = zalo_found(&home);
+        let labels: Vec<&str> = f.iter().map(|z| z.label.as_str()).collect();
+        assert_eq!(labels, vec!["Zalo – tài khoản …6290", "Zalo – tài khoản …6826", "Zalo Received Files"]);
+        assert_eq!(f[0].size, 5000);
+        assert!(f.iter().all(|z| z.path.ends_with("ZaloDownloads") || z.path.ends_with("Zalo Received Files")));
+        fs::remove_dir_all(&home).ok();
+    }
 }
 
 // ---- Chuyển file qua Wi-Fi (transfer.rs) ---------------------------------

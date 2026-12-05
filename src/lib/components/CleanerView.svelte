@@ -64,7 +64,7 @@
   const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase();
   const shots = $derived(files.filter((f) => IMG_ANY_RE.test(f.name) && SHOT_RE.test(plain(f.path))).sort((a, b) => b.size - a.size));
   const shotsTotal = $derived(shots.reduce((n, f) => n + f.size, 0));
-  let zalo = $state<{ path: string; size: number }[]>([]);
+  let zalo = $state<{ path: string; size: number; label: string }[]>([]);
   let selected = $state<Record<string, boolean>>({});
   let dupeGroups = $state<{ key: string; files: FileMeta[] }[]>([]);
   let dupeError = $state("");
@@ -396,7 +396,7 @@
         <div class="quick-row">
           <button class="qbtn" onclick={startDownloads}>{$t("cl.qDownloads")}</button>
           {#each zalo as z (z.path)}
-            <button class="qbtn zalo" onclick={() => chooseFolder(z.path)} title={z.path}>{tr("cl.qZalo", { size: formatBytes(z.size) })}</button>
+            <button class="qbtn zalo" onclick={() => chooseFolder(z.path)} title={z.path}>{tr("cl.qZalo", { size: formatBytes(z.size), label: zalo.length > 1 ? z.label : "Zalo" })}</button>
           {/each}
         </div>
         {#if zalo.length}<p class="znote">{$t("cl.zaloNote")}</p>{/if}

@@ -884,12 +884,19 @@ export async function findSimilarImages(files: FileMeta[], threshold?: number): 
   }
 }
 
-/** Zalo PC "Zalo Received Files" folders found on this computer. */
-export async function zaloFolders(): Promise<{ path: string; size: number }[]> {
+/** Folders where Zalo PC keeps received files: Windows “Zalo Received Files”,
+ *  Mac ZaloData/media/<account>/ZaloDownloads (one per account). Biggest first. */
+export interface ZaloFolder { path: string; size: number; label: string }
+export async function zaloFolders(): Promise<ZaloFolder[]> {
   try {
-    return await invoke<{ path: string; size: number }[]>("zalo_folders");
+    return await invoke<ZaloFolder[]>("zalo_folders");
   } catch {
-    return import.meta.env.DEV ? [{ path: "/Users/mac/Documents/Zalo Received Files", size: 12_400_000_000 }] : [];
+    return import.meta.env.DEV
+      ? [
+          { path: "/Users/mac/Library/Application Support/ZaloData/media/1561721025701066290/ZaloDownloads", size: 51_500_000_000, label: "Zalo – tài khoản …6290" },
+          { path: "/Users/mac/Library/Application Support/ZaloData/media/2131595643366256826/ZaloDownloads", size: 98_000_000, label: "Zalo – tài khoản …6826" },
+        ]
+      : [];
   }
 }
 

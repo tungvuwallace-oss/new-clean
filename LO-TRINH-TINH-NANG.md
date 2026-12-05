@@ -11,7 +11,7 @@ _Lập 2026-12-03. Nguyên tắc chia bản: **Lite = mọi thứ không cần A
 | 1 | **Hồ sơ nộp online**: ảnh chụp giấy tờ → tự cắt mép, làm nét/tăng tương phản → gộp PDF (kèm PDF có sẵn) → tuỳ chọn đóng dấu → **nén về dưới X MB** | ✓ | Tự đặt tên file theo nội dung (OCR) | xong |
 | 1 | **Nén PDF/ảnh về dung lượng mục tiêu** ("dưới 2 MB") — nén lại ảnh bên trong PDF bằng Rust thuần, Ghostscript nếu có | ✓ | | xong |
 | 1 | **Đọc ảnh HEIC (iPhone)** — macOS dùng `sips` có sẵn; Windows qua codec HEIF của hệ thống (Windows chưa kiểm trên máy thật) | ✓ | | xong |
-| 2 | **Dọn Zalo**: file/ảnh/video đã nhận qua Zalo PC, lọc theo độ cũ, bản trùng — không đụng dữ liệu tin nhắn | ✓ | | xong (cần xác nhận thư mục trên máy có Zalo PC) |
+| 2 | **Dọn Zalo**: file/ảnh/video đã nhận qua Zalo PC, lọc theo độ cũ, bản trùng — không đụng dữ liệu tin nhắn | ✓ | | xong — Mac đã xác nhận trên máy thật (`~/Library/Application Support/ZaloData/media/<tài khoản>/ZaloDownloads`, mỗi tài khoản một thư mục); Windows còn cần xác nhận |
 | 2 | **Lọc ảnh chụp màn hình, ảnh mờ, ảnh tối** để dọn | ✓ | | xong |
 | 3 | **Chuyển file điện thoại ↔ máy qua Wi-Fi bằng QR** (máy chạy server tạm trong mạng nội bộ, có mã PIN, tự tắt) | ✓ | | xong |
 | 3 | **Két sắt riêng tư**: thư mục mã hoá bằng mật khẩu; tìm file nhạy cảm theo tên/vị trí | ✓ | Nhận diện file nhạy cảm theo **nội dung** (OCR: CCCD, sao kê…) | xong — theo tên và theo nội dung (cả bản Lite: đọc chữ PDF/Word, OCR ảnh bằng OCR có sẵn của máy) |
@@ -25,7 +25,7 @@ _Lập 2026-12-03. Nguyên tắc chia bản: **Lite = mọi thứ không cần A
 - Tài khoản **Apple Developer Program** (99 USD/năm) để mở app trên Mac không cảnh báo.
 - **Chứng chỉ code signing Windows** (hết cảnh báo SmartScreen).
 - Nơi phát hành bản cập nhật (repo public riêng cho bản phát hành, hoặc máy chủ/tên miền).
-- Một máy Windows có **Zalo PC** để xác nhận đường dẫn thư mục Zalo trước khi bật "Dọn Zalo".
+- Một máy Windows có **Zalo PC** để xác nhận đường dẫn thư mục Zalo trên Windows (bản Mac đã xác nhận).
 
 ## Hướng AI LOCAL (bản Full): trợ lý làm việc trên tài liệu của bạn
 

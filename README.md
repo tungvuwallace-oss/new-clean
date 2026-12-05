@@ -1348,3 +1348,9 @@ npm run tauri icon src-tauri/icons/source.png
 > vợ” ↔ “kết hôn”, CCCD, BHXH, MST, VAT ↔ GTGT, “quý 3” ↔ “quý III”, “phần trăm” ↔ “%”… Đo lại: đúng đoạn hạng 1
 > 89→90%, top 3 93→94%, top 5 giữ 97%; câu “bao nhiêu phần trăm” vẫn chưa lên đầu. Verify: 75 test Rust đạt (PDF hoá đơn
 > thật tạo bằng LibreOffice, AI giả lập), svelte-check, Playwright (Két sắt đọc nội dung).
+
+> **Dọn Zalo trên Mac.** Đã xác nhận trên máy thật: Zalo bản Mac lưu file nhận được ở `~/Library/Application
+> Support/ZaloData/media/<mã tài khoản>/ZaloDownloads` — mỗi tài khoản đăng nhập một thư mục (có máy lên tới hàng
+> chục GB). App tìm các thư mục này (cùng “Zalo Received Files” của Windows), hiện “Zalo – tài khoản …6290” kèm
+> dung lượng, xếp thư mục lớn nhất lên đầu. Chỉ đụng tới thư mục ZaloDownloads, không bao giờ đụng dữ liệu tin
+> nhắn (`ZaloData/Partitions`…); xoá đi vào Thùng rác và có lưu ý file cũ có thể không mở lại được trong khung chat.
