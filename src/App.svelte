@@ -51,7 +51,7 @@
 
 <QuickSearch />
 <div class="shell">
-  {#if $section === "notebooks"}<Toolbar />{/if}
+  {#if $section === "notebooks" && $route === "session"}<Toolbar />{/if}
   <div class="body">
     <NavRail />
     <main class="content">

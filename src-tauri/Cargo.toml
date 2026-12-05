@@ -1,6 +1,6 @@
 [package]
 name = "personal-data-layer"
-version = "0.1.0"
+version = "1.0.0"
 description = "Personal Data Layer — offline, local-first personal data management (Phase 1 / T0: App Shell)"
 authors = ["Personal Data Layer"]
 edition = "2021"

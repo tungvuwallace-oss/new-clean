@@ -1,0 +1,11 @@
+import { isNewer } from "./release.ts";
+let fail = 0, n = 0;
+const ok = (c, m) => { n++; if (!c) { fail++; console.log("FAIL", m); } };
+ok(isNewer("v1.0.1", "1.0.0"), "patch");
+ok(isNewer("v1.10.0", "1.9.9"), "numeric not text");
+ok(!isNewer("v1.0.0", "1.0.0"), "same");
+ok(!isNewer("v0.9.0", "1.0.0"), "older");
+ok(isNewer("2", "1.9"), "short");
+ok(!isNewer("v1.0.0-beta", "1.0.0"), "suffix ignored");
+console.log(`${n - fail}/${n} pass`);
+process.exit(fail ? 1 : 0);

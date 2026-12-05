@@ -1,0 +1,72 @@
+name: Phát hành bản mới
+# Đẩy một tag dạng v1.0.0 (git tag v1.0.0 && git push origin v1.0.0) → máy chủ GitHub
+# build bản Mac (Apple Silicon + Intel) và Windows, mỗi loại có Đầy đủ (AI) và Gọn nhẹ,
+# rồi tạo một bản phát hành NHÁP chứa đủ file cài. Kiểm tra lại rồi bấm "Publish".
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: {}
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - { runner: macos-15, os: Mac-AppleSilicon, bundle: dmg, ext: dmg }
+          - { runner: macos-15-intel, os: Mac-Intel, bundle: dmg, ext: dmg }
+          - { runner: windows-latest, os: Windows, bundle: nsis, ext: exe }
+        flavor: [full, lite]
+    runs-on: ${{ matrix.target.runner }}
+    env:
+      # Lets the app's "Kiểm tra bản mới" button look at this repository's releases.
+      VITE_RELEASES_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.flavor }}
+      - run: npm install
+      - name: Build (${{ matrix.flavor }})
+        shell: bash
+        run: |
+          if [ "${{ matrix.flavor }}" = "lite" ]; then
+            npm run tauri:build:lite
+          else
+            npm run tauri build
+          fi
+      - name: Đặt tên file dễ hiểu
+        shell: bash
+        run: |
+          kind=$([ "${{ matrix.flavor }}" = "lite" ] && echo "GonNhe" || echo "DayDu")
+          mkdir -p out
+          f=$(ls src-tauri/target/release/bundle/${{ matrix.target.bundle }}/*.${{ matrix.target.ext }} | head -1)
+          cp "$f" "out/BIZZTALK-${GITHUB_REF_NAME}-${{ matrix.target.os }}-${kind}.${{ matrix.target.ext }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target.os }}-${{ matrix.flavor }}
+          path: out/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: BIZZTALK ${{ github.ref_name }}
+          body_path: GHI-CHU-PHAT-HANH.md
+          files: dist-release/*

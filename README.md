@@ -462,6 +462,15 @@ npm run tauri build
 
 File ra nằm ở `src-tauri/target/release/bundle/`.
 
+## Phát hành bản mới cho người dùng (miễn phí)
+
+1. Tăng số phiên bản ở `package.json`, `src-tauri/tauri.conf.json` và `src-tauri/Cargo.toml` (VD `1.0.0` → `1.0.1`).
+2. Gắn tag và đẩy lên: `git tag v1.0.1 && git push origin v1.0.1`.
+3. Workflow **Phát hành bản mới** (`.github/workflows/release.yml`) tự build 6 file cài — Mac Apple Silicon / Mac Intel / Windows, mỗi loại có **Đầy đủ** và **Gọn nhẹ** — đặt tên dễ hiểu (`BIZZTALK-v1.0.1-Windows-DayDu.exe`…) và tạo bản phát hành **nháp** với ghi chú lấy từ `GHI-CHU-PHAT-HANH.md`.
+4. Mở trang Releases trên GitHub, kiểm tra rồi bấm **Publish**.
+
+Nút **Cài đặt → Giới thiệu → Kiểm tra bản mới** trong app so phiên bản đang cài với bản phát hành mới nhất của chính kho này (địa chỉ kho được gắn lúc build bởi workflow; bản tự build trên máy không có nút này). Kho phải **công khai** thì người dùng mới tải được và nút mới kiểm tra được.
+
 ---
 
 ## Kiểm tra frontend không cần Rust

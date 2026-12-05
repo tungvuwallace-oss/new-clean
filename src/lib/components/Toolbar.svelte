@@ -6,12 +6,10 @@
 
   type CoreStatus = "connecting" | "online" | "offline";
   let status = $state<CoreStatus>("connecting");
-  let version = $state<string>("");
 
   onMount(async () => {
     try {
-      const info = await ping();
-      version = info.version;
+      await ping();
       status = "online";
     } catch {
       status = "offline";
@@ -20,7 +18,7 @@
 
   const coreLabel = $derived(
     status === "online"
-      ? `v${version}`
+      ? ""
       : status === "connecting"
         ? $t("status.connecting")
         : $t("status.offline"),
@@ -30,29 +28,20 @@
 <header class="toolbar" data-tauri-drag-region>
   <div class="left" data-tauri-drag-region>
     {#if $section === "notebooks" && $route === "session"}
-      <button class="home-btn" onclick={() => route.set("home")} title={$t("toolbar.home")}>
+      <button class="home-btn" onclick={() => route.set("home")} title={$t("toolbar.sessions")} aria-label={$t("toolbar.sessions")}>
         <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
           <path d="M4 11.5 12 5l8 6.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
           <path d="M6 10.5V19h12v-8.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
         </svg>
       </button>
     {/if}
-    <div class="brand">
-      <span class="glyph" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="20" height="20">
-          <rect x="4" y="6" width="16" height="3.4" rx="1.4" fill="currentColor" opacity="0.4" />
-          <rect x="4" y="10.3" width="16" height="3.4" rx="1.4" fill="currentColor" opacity="0.7" />
-          <rect x="4" y="14.6" width="16" height="3.4" rx="1.4" fill="currentColor" />
-        </svg>
-      </span>
-      <span class="name">BIZZTALK</span>
-    </div>
+    <span class="name">{$t("nav.sessions")}</span>
   </div>
 
   <div class="status" class:offline={status === "offline"} title={$t("status.privacy")}>
     <span class="dot" aria-hidden="true"></span>
     <span class="status-text">{$t("status.local")}</span>
-    <span class="status-core">{coreLabel}</span>
+    {#if coreLabel}<span class="status-core">{coreLabel}</span>{/if}
   </div>
 </header>
 
@@ -79,8 +68,6 @@
     color: var(--ink-soft);
   }
   .home-btn:hover { color: var(--ink); border-color: var(--line-strong); }
-  .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-  .glyph { display: inline-flex; color: var(--accent); }
   .name { font-size: 13.5px; font-weight: 620; letter-spacing: -0.015em; white-space: nowrap; }
 
   .status {

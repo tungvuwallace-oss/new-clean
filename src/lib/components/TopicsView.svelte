@@ -212,7 +212,7 @@
   {#if $sortBoxes.length === 0}
     <div class="empty">
       <p>{$t("topics.emptyHint2")}</p>
-      <button class="propose" onclick={addFolder}>{$t("topics.addFolder")}</button>
+      <button class="pick" onclick={addFolder}>{$t("topics.addFolder")}</button>
     </div>
   {/if}
 

@@ -13,7 +13,8 @@
     searchShortcutError,
     setSearchShortcutOn,
   } from "../stores/settings";
-  import { ocrStatus } from "../bridge";
+  import { ocrStatus, ping, openExternal } from "../bridge";
+  import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
   import { onMount } from "svelte";
   import { t, locale, setLocale, type Locale } from "../i18n";
   import { cap } from "../stores/capability";
@@ -91,6 +92,25 @@
     ocrLabel = label;
     ocrReady = ok;
   });
+  const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+
+  // About & updates.
+  let appVersion = $state("");
+  let update = $state<UpdateCheck | null>(null);
+  let checking = $state(false);
+  onMount(async () => {
+    try {
+      appVersion = (await ping()).version;
+    } catch {
+      /* dev without the core */
+    }
+  });
+  async function checkUpdate() {
+    checking = true;
+    update = await checkForUpdate(appVersion || "0.0.0");
+    checking = false;
+  }
+
   async function refresh() {
     refreshing = true;
     await refreshOllama();
@@ -341,7 +361,7 @@
 
         <div class="cap-feats">
           <span class="cap-feats-title">{$t("cap.features")}</span>
-          {#each [["cap.featAI", $cap.can_ai], ["cap.featOverview", $cap.can_overview], ["cap.featTopic", $cap.can_topic_sort], ["cap.featGraph", $cap.can_graph]] as f (f[0])}
+          {#each [["cap.featAI", $cap.can_ai], ["cap.featOverview", $cap.can_overview], ["cap.featTopic", $cap.can_topic_sort]] as f (f[0])}
             <div class="cap-feat">
               <span class="feat-dot" class:on={f[1]}></span>
               <span class="feat-name">{$t(f[0] as string)}</span>
@@ -353,8 +373,8 @@
       </section>
     {/if}
 
-    <section class="card">
-      <div class="card-head">
+    <section class="block">
+      <div class="block-head">
         <h2>{$t("set.ocr")}</h2>
       </div>
       <div class="status" class:on={ocrReady}>
@@ -362,12 +382,37 @@
         {#if ocrReady}
           {$t("set.ocrReady", { label: ocrLabel })}
         {:else}
-          {$t("set.ocrMissing", { label: ocrLabel })}<span class="mono">brew install tesseract tesseract-lang</span>
+          {$t("set.ocrMissing", { label: ocrLabel })}
+          {#if isMac}<span class="mono">brew install tesseract tesseract-lang</span>{:else}{$t("set.ocrMissingWin")}{/if}
         {/if}
       </div>
       <p class="disclaimer">{$t("set.ocrDesc")}</p>
     </section>
     {/if}
+
+    <section class="block about">
+      <div class="block-head"><h2>{$t("about.title")}</h2></div>
+      <p class="about-line">
+        <b>BIZZTALK</b>{appVersion ? ` · ${$t("about.version", { v: appVersion })}` : ""} ·
+        {$flavor === "lite" ? $t("about.lite") : $t("about.full")} · {$t("about.free")}
+      </p>
+      <p class="disclaimer">{$t("about.privacy")}</p>
+      {#if RELEASES_REPO}
+        <div class="about-row">
+          <button class="refresh big" onclick={checkUpdate} disabled={checking}>{checking ? $t("about.checking") : $t("about.check")}</button>
+          {#if update?.kind === "latest"}
+            <span class="ok">{$t("about.latest")}</span>
+          {:else if update?.kind === "newer"}
+            {@const u = update}
+            <span class="new">{$t("about.newer", { v: u.version })}</span>
+            <button class="psave" onclick={() => openExternal(u.url)}>{$t("about.download")}</button>
+          {:else if update?.kind === "failed"}
+            <span class="muted">{$t("about.failed")}</span>
+          {/if}
+        </div>
+        {#if update?.kind === "newer"}<p class="disclaimer">{$t("about.keep")}</p>{/if}
+      {/if}
+    </section>
   </div>
 </div>
 
@@ -389,6 +434,12 @@
   .mode-opt input { margin-top: 3px; accent-color: var(--accent); }
   .mode-opt .label { display: block; font-size: 13.5px; font-weight: 620; color: var(--ink); }
   .mode-opt .sub { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.45; }
+  .about-line { margin: 0 0 6px; font-size: 13.5px; color: var(--ink); }
+  .refresh.big { height: 34px; padding: 0 16px; font-size: 13px; }
+  .about-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .about-row .ok { color: var(--ok, #34c759); font-size: 13px; }
+  .about-row .new { color: var(--accent); font-size: 13px; font-weight: 600; }
+  .about-row .muted { color: var(--ink-faint); font-size: 12.5px; }
   .block-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
   h2 { margin: 0; font-size: 15px; font-weight: 640; color: var(--ink); }
   .refresh {

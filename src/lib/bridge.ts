@@ -127,6 +127,12 @@ export async function openPrivacySettings(): Promise<void> {
   await openUrl(url);
 }
 
+/** Open a web page in the user's browser. */
+export async function openExternal(url: string): Promise<void> {
+  if (!/^https:\/\//.test(url)) return;
+  await openUrl(url);
+}
+
 /** Copy a path to the system clipboard. */
 export async function copyPath(path: string): Promise<void> {
   await writeText(path);
