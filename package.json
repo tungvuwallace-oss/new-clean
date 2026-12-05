@@ -18,7 +18,8 @@
     "test:cite": "node --experimental-strip-types src/lib/cite.test.mjs",
     "test:models": "node --experimental-strip-types src/lib/models.test.mjs",
     "eval": "cd src-tauri && cargo test --no-default-features --lib eval_ -- --nocapture",
-    "test:release": "node --experimental-strip-types src/lib/release.test.mjs"
+    "test:release": "node --experimental-strip-types src/lib/release.test.mjs",
+    "test:openwith": "node --experimental-strip-types src/lib/openwith.test.mjs"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",

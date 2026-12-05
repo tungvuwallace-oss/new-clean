@@ -14,6 +14,7 @@
   import PreviewPanel from "./lib/components/PreviewPanel.svelte";
   import NotesDock from "./lib/components/NotesDock.svelte";
   import SectionPlaceholder from "./lib/components/SectionPlaceholder.svelte";
+  import OpenWith from "./lib/components/OpenWith.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
   import CleanerView from "./lib/components/CleanerView.svelte";
   import TopicsView from "./lib/components/TopicsView.svelte";
@@ -80,6 +81,8 @@
     </main>
   </div>
 </div>
+
+<OpenWith />
 
 {#if $showOnboarding}
   <Onboarding />

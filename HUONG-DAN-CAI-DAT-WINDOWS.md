@@ -53,6 +53,11 @@ Mở **BIZZTALK** từ Start Menu. Lần đầu mở sẽ có màn hình thiết
 - Chọn thư mục → gợi ý file trùng / lớn / tạm-rác / cũ / theo loại.
 - Xóa → file vào **Thùng rác (Recycle Bin)**, khôi phục được.
 
+## Mở file bằng BIZZTALK
+- **Chuột phải** vào file PDF, Word, Excel, ảnh hoặc file nén → **Mở bằng (Open with)** → **BIZZTALK** → app hỏi *"Bạn muốn làm gì với file này?"*: hỏi về file, nén, gộp, đóng dấu bản sao, chuyển PDF, giải nén…
+- Muốn **luôn** mở loại file đó bằng BIZZTALK: **Mở bằng → Chọn ứng dụng khác** → BIZZTALK → đánh dấu **Luôn dùng ứng dụng này**.
+- **Luôn sẵn sàng** (Cài đặt → Tìm file nhanh): app mở cùng Windows và nằm dưới khay hệ thống (góc phải thanh tác vụ), để phím tắt tìm file dùng được ngay. Bấm nút đóng chỉ ẩn cửa sổ; muốn thoát: chuột phải biểu tượng BIZZTALK dưới khay → **Thoát BIZZTALK**.
+
 ## Cài đặt
 - **Hồ sơ**, **Thư mục theo dõi** (thêm/bỏ, xem tiến trình từng thư mục), **Thiết lập lại trợ lý**.
 

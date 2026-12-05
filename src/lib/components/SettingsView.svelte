@@ -13,7 +13,7 @@
     searchShortcutError,
     setSearchShortcutOn,
   } from "../stores/settings";
-  import { ocrStatus, ping, openExternal } from "../bridge";
+  import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet } from "../bridge";
   import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
   import { onMount } from "svelte";
   import { t, locale, setLocale, type Locale } from "../i18n";
@@ -93,6 +93,22 @@
     ocrReady = ok;
   });
   const isMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+
+  // "Luôn sẵn sàng": start with the computer in the tray, closing only hides.
+  let alwaysReady = $state(false);
+  let alwaysReadyErr = $state("");
+  onMount(async () => {
+    alwaysReady = await alwaysReadyGet();
+  });
+  async function toggleAlwaysReady(on: boolean) {
+    alwaysReadyErr = "";
+    try {
+      alwaysReady = await alwaysReadySet(on);
+    } catch (e) {
+      alwaysReady = !on;
+      alwaysReadyErr = String(e);
+    }
+  }
 
   // About & updates.
   let appVersion = $state("");
@@ -239,6 +255,15 @@
         <input type="checkbox" checked={$searchShortcut} onchange={(e) => setSearchShortcutOn((e.target as HTMLInputElement).checked)} />
       </label>
       {#if $searchShortcutError}<p class="disclaimer">{$searchShortcutError}</p>{/if}
+      <label class="row toggle">
+        <span>
+          <span class="label">{$t("ready.label")}</span>
+          <span class="sub">{$t("ready.desc")}</span>
+        </span>
+        <input type="checkbox" checked={alwaysReady} onchange={(e) => toggleAlwaysReady((e.target as HTMLInputElement).checked)} />
+      </label>
+      {#if alwaysReadyErr}<p class="disclaimer">{alwaysReadyErr}</p>{/if}
+      <p class="disclaimer">{isMac ? $t("ready.openWithMac") : $t("ready.openWithWin")}</p>
     </section>
 
     <section class="block">

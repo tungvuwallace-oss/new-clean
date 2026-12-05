@@ -16,6 +16,8 @@ export type ToolMode =
 export interface ToolOpts {
   target?: number;
   text?: string;
+  /** Files to put in the tool right away (e.g. opened with BIZZTALK from Finder/Explorer). */
+  files?: string[];
 }
 
 /** Ask ToolsView to open a specific tool (from the home screen or the command box). */

@@ -99,6 +99,11 @@ Lần đầu mở, app hiện màn hình thiết lập nhanh:
 - Chọn thư mục → app gợi ý: file trùng lặp, file lớn, file tạm/rác, file cũ, nhóm theo loại.
 - Chọn file cần xóa → xóa. **File được chuyển vào Thùng rác, khôi phục được** (không xóa vĩnh viễn).
 
+## Mở file bằng BIZZTALK
+- **Chuột phải** vào file PDF, Word, Excel, ảnh hoặc file nén → **Mở bằng** → **BIZZTALK** → app hỏi *"Bạn muốn làm gì với file này?"*: hỏi về file, nén, gộp, đóng dấu bản sao, chuyển PDF, giải nén…
+- Muốn **luôn** mở loại file đó bằng BIZZTALK: chọn file → `⌘ + I` → mục **Mở bằng** → chọn BIZZTALK → **Thay đổi tất cả**.
+- **Luôn sẵn sàng** (Cài đặt → Tìm file nhanh): app mở cùng máy và nằm trên thanh menu, để phím tắt tìm file dùng được ngay. Bấm nút đóng chỉ ẩn cửa sổ; muốn thoát: biểu tượng BIZZTALK trên thanh menu → **Thoát BIZZTALK**.
+
 ## Cài đặt
 - **Hồ sơ của bạn:** sửa nghề/mục đích/cách trả lời bất cứ lúc nào.
 - **Thư mục theo dõi:** thêm/bỏ thư mục, xem trạng thái lập chỉ mục, tạm dừng.

@@ -16,6 +16,7 @@ mod rerank;
 mod cloud;
 mod sensitive;
 mod invoice_text;
+mod openwith;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -3813,6 +3814,88 @@ fn search(
     Ok(hits)
 }
 
+/// Show the main window (from the tray, a second launch or a file opened with BIZZTALK).
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Files opened with BIZZTALK from Finder / File Explorer: queue them, tell the screen.
+fn files_opened(app: &tauri::AppHandle, files: Vec<String>) {
+    if files.is_empty() {
+        return;
+    }
+    if let Some(st) = app.try_state::<openwith::OpenState>() {
+        st.push(files);
+    }
+    show_main(app);
+    let _ = app.emit("open-files", ());
+}
+
+/// Files waiting to be handled (the screen calls this on start and on "open-files").
+#[tauri::command]
+fn take_opened_files(st: State<openwith::OpenState>) -> Vec<String> {
+    st.take()
+}
+
+/// "Luôn sẵn sàng": start with the computer (hidden in the tray) and hide instead of quit.
+#[tauri::command]
+fn always_ready_get(st: State<openwith::OpenState>) -> bool {
+    st.keep()
+}
+
+#[tauri::command]
+fn always_ready_set(on: bool, app: tauri::AppHandle, st: State<openwith::OpenState>) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let auto = app.autolaunch();
+    let r = if on { auto.enable() } else { auto.disable() };
+    if let Err(e) = r {
+        // Turning off must still stop hiding to the tray.
+        if on {
+            return Err(format!("Không bật được khởi động cùng máy: {e}"));
+        }
+    }
+    openwith::save_keep_in_tray(&dir, on)?;
+    st.set_keep(on);
+    Ok(on)
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Mở BIZZTALK", true, None::<&str>)?;
+    let find = MenuItem::with_id(app, "find", "Tìm file…", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Thoát BIZZTALK", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &find, &quit])?;
+    let mut b = TrayIconBuilder::with_id("main")
+        .tooltip("BIZZTALK")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "open" => show_main(app),
+            "find" => {
+                show_main(app);
+                let _ = app.emit("quick-search", ());
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, e| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    b.build(app)?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // pdf-extract panics on many malformed/unusual PDFs (Identity-H, DeviceN,
@@ -3829,6 +3912,20 @@ pub fn run() {
         default_hook(info);
     }));
     tauri::Builder::default()
+        // Must come first: a second launch (or "Mở bằng BIZZTALK" while it runs) only
+        // hands its files to this window instead of opening another app.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let files = openwith::files_from_args(&argv, Some(Path::new(&cwd)));
+            if files.is_empty() {
+                show_main(app);
+            } else {
+                files_opened(app, files);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![openwith::START_HIDDEN]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
@@ -3886,7 +3983,33 @@ pub fn run() {
                 cancel_index: AtomicBool::new(false),
                 ollama_child: Mutex::new(None),
             });
+            // Default-app behaviour: files from the command line, tray, start hidden.
+            let open_state = openwith::OpenState::default();
+            if let Ok(cfg) = app.path().app_config_dir() {
+                open_state.set_keep(openwith::load_keep_in_tray(&cfg));
+            }
+            let args: Vec<String> = std::env::args().collect();
+            open_state.push(openwith::files_from_args(&args, std::env::current_dir().ok().as_deref()));
+            let keep = open_state.keep();
+            app.manage(open_state);
+            if let Err(e) = build_tray(app) {
+                eprintln!("tray: {e}");
+            }
+            if keep && openwith::started_hidden(&args) {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             Ok(())
+        })
+        .on_window_event(|w, e| {
+            // "Luôn sẵn sàng": closing the window hides it; the tray menu quits.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if w.label() == "main" && w.app_handle().try_state::<openwith::OpenState>().is_some_and(|s| s.keep()) {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             ping,
@@ -4020,11 +4143,30 @@ pub fn run() {
             query_facts,
             av_status,
             cancel_indexing,
-            count_documents
+            count_documents,
+            take_opened_files,
+            always_ready_get,
+            always_ready_set
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Personal Data Layer application")
         .run(|app_handle, event| {
+            // macOS: "Open with BIZZTALK" / dropping files on the Dock icon.
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                let files: Vec<String> = urls
+                    .iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .filter(|p| p.is_file())
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                files_opened(app_handle, files);
+            }
+            // macOS: clicking the Dock icon while the window is hidden in the tray.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event {
+                show_main(app_handle);
+            }
             // On exit, stop the Ollama server IF Asoka started it (we never kill a
             // server the user was already running — that stays None).
             if let tauri::RunEvent::Exit = event {

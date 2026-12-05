@@ -65,6 +65,53 @@
     "macOS": {
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist"
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "Tài liệu PDF",
+        "description": "Mở bằng BIZZTALK: xem, hỏi, nén, gộp, đóng dấu",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "docx",
+          "doc",
+          "xlsx",
+          "xls",
+          "pptx"
+        ],
+        "name": "Tài liệu Office",
+        "description": "Mở bằng BIZZTALK: chuyển sang PDF, hỏi tài liệu",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "jpg",
+          "jpeg",
+          "png",
+          "heic",
+          "webp"
+        ],
+        "name": "Ảnh",
+        "description": "Mở bằng BIZZTALK: giảm dung lượng, chuyển PDF, đóng dấu bản sao",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "zip",
+          "7z"
+        ],
+        "name": "File nén",
+        "description": "Mở bằng BIZZTALK: giải nén",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   }
 }

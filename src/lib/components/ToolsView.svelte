@@ -188,6 +188,7 @@
         else pdfTarget = r.opts.target;
       }
       if (r.opts?.text) wmText = r.opts.text;
+      if (r.opts?.files?.length) files = single ? r.opts.files.slice(0, 1) : [...r.opts.files];
     }
   });
 

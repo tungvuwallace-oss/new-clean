@@ -1472,3 +1472,36 @@ export async function cloudConfigClear(): Promise<void> {
 export async function cloudAnswer(query: string, contexts: { text: string; source: string }[], history: string, summarize: boolean): Promise<string> {
   return await invoke<string>("cloud_answer", { query, contexts, history, summarize });
 }
+
+// ---- Default app: "Mở bằng BIZZTALK", always ready (tray + start with computer) ----
+
+/** Files opened with BIZZTALK from Finder / File Explorer that are waiting to be handled. */
+export async function takeOpenedFiles(): Promise<string[]> {
+  try {
+    return await invoke<string[]>("take_opened_files");
+  } catch {
+    return [];
+  }
+}
+
+/** Called when files are opened with BIZZTALK while it is already running. */
+export async function onOpenFiles(cb: () => void): Promise<UnlistenFn> {
+  try {
+    return await listen("open-files", () => cb());
+  } catch {
+    return () => {};
+  }
+}
+
+export async function alwaysReadyGet(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("always_ready_get");
+  } catch {
+    return false;
+  }
+}
+
+/** Start with the computer (hidden in the tray) and hide instead of quitting. */
+export async function alwaysReadySet(on: boolean): Promise<boolean> {
+  return await invoke<boolean>("always_ready_set", { on });
+}

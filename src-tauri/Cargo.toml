@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-store = "2"
 tauri-plugin-opener = "2"
@@ -62,6 +62,10 @@ getrandom = "0.2"
 # Private vault (vault.rs): Argon2id + XChaCha20-Poly1305 STREAM (RustCrypto).
 chacha20poly1305 = { version = "0.10", features = ["stream"] }
 argon2 = "0.5"
+# Default-app behaviour (openwith.rs): one window only, files opened from Finder/Explorer
+# reach the running app; optional start with the computer, hidden in the tray.
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
 
 # Disk usage for the home screen (statvfs / GetDiskFreeSpaceExW). Both crates
 # are already in the dependency tree.
