@@ -1367,3 +1367,14 @@ npm run tauri icon src-tauri/icons/source.png
 > chục GB). App tìm các thư mục này (cùng “Zalo Received Files” của Windows), hiện “Zalo – tài khoản …6290” kèm
 > dung lượng, xếp thư mục lớn nhất lên đầu. Chỉ đụng tới thư mục ZaloDownloads, không bao giờ đụng dữ liệu tin
 > nhắn (`ZaloData/Partitions`…); xoá đi vào Thùng rác và có lưu ý file cũ có thể không mở lại được trong khung chat.
+
+> **Giấy tờ & hạn (cả Lite và Full, không cần AI).** Công cụ mới lưu ngày hết hạn của CCCD, hộ chiếu, giấy phép lái
+> xe, bảo hiểm xe, đăng kiểm, thẻ BHYT, visa, hợp đồng. “Thêm từ file”: app đọc chữ PDF/ảnh ngay trên máy
+> (`papers.ts`: nhận dạng loại giấy tờ, “có giá trị đến”, “từ … đến …”, “không thời hạn”; không chắc thì nhắc người
+> dùng xem lại), ngày luôn hiện và nhập kiểu dd/mm/yyyy. Nhắc theo loại (hộ chiếu trước 6 tháng / 2 tháng / 2 tuần,
+> bảo hiểm xe trước 30 / 7 / 1 ngày…) bằng thông báo của hệ điều hành (`tauri-plugin-notification`, vẫn chạy khi app
+> nằm ở khay) và băng nhắc trên Trang chủ; mỗi mốc chỉ nhắc một lần, đổi ngày thì nhắc lại từ đầu. Kèm cách gia hạn
+> bằng lời dễ hiểu (VNeID, Cổng dịch vụ công, VssID…). Chỉ lưu loại, tên gọi, ngày và đường dẫn file trong
+> `papers.json` trên máy — không lưu số CCCD hay họ tên. Mở từ câu lệnh (“nhắc hạn bảo hiểm xe”), từ “Mở bằng
+> BIZZTALK”, và tìm file có tên giống giấy tờ trên máy. Verify: `npm run test:papers`, 87 test Rust, kiểm tra Full +
+> Windows, Playwright (đọc ngày từ file bảo hiểm, nhập sai ngày, thông báo, băng nhắc).

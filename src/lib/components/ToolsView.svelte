@@ -35,11 +35,12 @@
   import { openUrl } from "@tauri-apps/plugin-opener";
   import TransferPanel from "./TransferPanel.svelte";
   import VaultPanel from "./VaultPanel.svelte";
+  import PapersPanel from "./PapersPanel.svelte";
 
-  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
+  type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice" | "papers";
   type Mode =
     | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall"
-    | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
+    | "dossier" | "watermark" | "transfer" | "vault" | "invoice" | "papers";
 
   const IMG_EXT = ["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff", "heic", "heif"];
   const IMG = [{ name: "Ảnh", extensions: IMG_EXT }];
@@ -53,6 +54,7 @@
   const CARDS: { id: ToolId; mode: Mode; fg: string; color: string; tint: string }[] = [
     { id: "dossier", mode: "dossier", fg: "#FFD983", color: "#A16207", tint: "rgba(245, 184, 61, 0.18)" },
     { id: "watermark", mode: "watermark", fg: "#FF9EC4", color: "#BE185D", tint: "rgba(236, 72, 153, 0.16)" },
+    { id: "papers", mode: "papers", fg: "#FCA5A5", color: "#B91C1C", tint: "rgba(248, 113, 113, 0.16)" },
     { id: "transfer", mode: "transfer", fg: "#7DD3FC", color: "#0369A1", tint: "rgba(56, 189, 248, 0.16)" },
     { id: "invoice", mode: "invoice", fg: "#86EFAC", color: "#15803D", tint: "rgba(74, 222, 128, 0.14)" },
     { id: "vault", mode: "vault", fg: "#FDE68A", color: "#3F3F46", tint: "rgba(253, 230, 138, 0.14)" },
@@ -75,6 +77,7 @@
     transfer: ["transfer"],
     vault: ["vault"],
     invoice: ["invoice"],
+    papers: ["papers"],
   };
 
   let tool = $state<ToolId | null>(null);
@@ -326,6 +329,8 @@
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"></path><path d="M9 8h6M9 12h6M9 16h3"></path></svg>
               {:else if c.id === "transfer"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="12" height="9" rx="1.5"></rect><path d="M5 18h6"></path><rect x="16" y="6" width="6" height="12" rx="1.5"></rect><path d="M8 3c2.5-1.3 5.5-1.3 8 0"></path></svg>
+              {:else if c.id === "papers"}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"></rect><path d="M3 9h18M8 2v4M16 2v4"></path><path d="M12 12v3l2 1.5"></path></svg>
               {:else if c.id === "vault"}
                 <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="12" cy="12" r="3.2"></circle><path d="M12 8.8V7M12 17v-1.8M15.2 12H17M7 12h1.8M7 20v1.5M17 20v1.5"></path></svg>
               {:else if c.id === "dossier"}
@@ -360,6 +365,8 @@
         <TransferPanel />
       {:else if tool === "vault"}
         <VaultPanel />
+      {:else if tool === "papers"}
+        <PapersPanel file={files[0]} />
       {:else}
 
       {#if MODES[tool].length > 1}

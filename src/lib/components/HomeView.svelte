@@ -12,6 +12,8 @@
   import { homeInput } from "../stores/homechat";
   import { parseIntent, intentFromAi, type Intent } from "../intent";
   import { formatBytes } from "../format";
+  import { urgentPapers } from "../stores/papers";
+  import { KIND_ICON, KIND_LABEL, leftText, todayVN } from "../papers";
 
   let name = $state("");
   let disk = $state<{ total: number; free: number } | null>(null);
@@ -249,6 +251,13 @@
       </button>
     </div>
 
+    {#if $urgentPapers.length}
+      {@const p = $urgentPapers[0]}
+      <button class="paperwarn" onclick={() => openTool("papers", "papers")}>
+        <span>{KIND_ICON[p.kind]} <b>{p.label || KIND_LABEL[p.kind]}</b>: {leftText(p, todayVN()).toLowerCase()}{$urgentPapers.length > 1 ? ` · và ${$urgentPapers.length - 1} giấy tờ khác` : ""}</span>
+        <span class="go">Xem cách gia hạn →</span>
+      </button>
+    {/if}
     {#if monthParts.length}
       <p class="month">✨ {$t("bz.month", { m: month.month })} {monthParts.join(" · ")}</p>
     {/if}
@@ -304,6 +313,9 @@
   .tile.locked { opacity: 0.7; }
   .tt { font-size: 17.5px; font-weight: 700; }
   .ts { font-size: 14.5px; color: #a9b5d3; }
+  .paperwarn { margin: auto 0 -6px; align-self: stretch; text-align: left; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(245, 184, 61, 0.55); background: rgba(245, 184, 61, 0.12); color: #ffe2a3; font-size: 16px; line-height: 1.4; cursor: pointer; }
+  .paperwarn .go { margin-left: auto; font-weight: 700; color: #ffd983; }
+  .paperwarn + .month { margin-top: 0; }
   .month { margin: auto 4px -8px; font-size: 15px; color: #b9ccff; }
   .lowdisk { margin: 0 4px -8px; font-size: 15px; font-weight: 600; color: #ffb4a8; }
   .month + .lowdisk { margin-top: 0; }

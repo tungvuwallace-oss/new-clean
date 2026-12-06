@@ -39,6 +39,8 @@
     // reconcile loop and the managed Ollama runtime; Lite starts nothing.
     // Automatic sort rules + activity history (no AI — both modes).
     void import("./lib/stores/activity").then((m) => m.startRuleRunner());
+    // Paper expiry reminders (both modes, no AI).
+    void import("./lib/stores/papers").then((m) => m.initPapers());
     void initSettings().then(() => {
       void import("./lib/stores/settings").then((m) => m.applySearchShortcut());
       // Opt-in statistics (off until the user agrees on the card / in Settings).

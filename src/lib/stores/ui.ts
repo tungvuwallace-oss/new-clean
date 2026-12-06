@@ -8,9 +8,9 @@ export const section = writable<Section>("home");
 export const route = writable<"home" | "session">("home");
 
 /** Tool ids/modes understood by ToolsView. */
-export type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
+export type ToolId = "archive" | "img2pdf" | "pdf" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice" | "papers";
 export type ToolMode =
-  | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice";
+  | "zip" | "unzip" | "img2pdf" | "merge" | "extract" | "split" | "rotate" | "shrink" | "office" | "pdfsmall" | "dossier" | "watermark" | "transfer" | "vault" | "invoice" | "papers";
 
 /** Values the command box can pre-fill in a tool ("nén pdf dưới 1MB", "đóng dấu 'chỉ nộp hồ sơ'"). */
 export interface ToolOpts {

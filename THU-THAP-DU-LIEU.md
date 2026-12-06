@@ -29,7 +29,7 @@ Mục tiêu: biết người Việt **thật sự dùng BIZZTALK thế nào**, �
 | `tool_done` / `clean_done` / `sort_done` | Cơ bản | số file, dung lượng dọn (nhóm), thành công không | Công cụ có làm xong việc không |
 | `search` | Cơ bản | số kết quả (nhóm), có mở file không | Tìm file có hiệu quả không |
 | `ask` | Cơ bản | AI trên máy / AI nâng cao / chỉ tìm, thành công không, số nguồn | AI trả lời được không |
-| `feature` | Cơ bản | `backup`, `vault_add`, `transfer_start`, `open_with`, `security_check`… | Tính năng phụ có ai dùng |
+| `feature` | Cơ bản | `backup`, `vault_add`, `transfer_start`, `open_with`, `security_check`, `paper_add` (loại giấy tờ, có ngày hay không — không bao giờ có ngày cụ thể)… | Tính năng phụ có ai dùng |
 | `error` | Cơ bản | màn hình xảy ra lỗi | Chỗ nào hay lỗi |
 | `timing` | Chi tiết | `what=ask`, `ms=2-10s` | Chỗ nào chậm |
 | `funnel` | Chi tiết | `onboarding` bước 1→4, `ollama` / `ai_install` từng giai đoạn | **Người dùng bỏ cuộc ở bước nào** |

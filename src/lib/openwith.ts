@@ -34,6 +34,7 @@ const TOOLS = [
   tool("watermark", "watermark", "🔏", "Đóng dấu bản sao", "In chữ mờ để không ai dùng lại", ["pdf", "image"]),
   tool("pdf", "split", "✂️", "Tách từng trang", "Mỗi trang thành một file PDF", ["pdf"], 1, 1),
   tool("pdf", "rotate", "🔄", "Xoay trang", "Sửa trang bị ngược, bị nằm ngang", ["pdf"], 1, 1),
+  tool("papers", "papers", "⏰", "Lưu hạn giấy tờ", "Đọc ngày hết hạn, nhắc trước khi hết", ["pdf", "image"], 1, 1),
   tool("invoice", "invoice", "🧾", "Sắp xếp hoá đơn", "Đọc số, ngày, tiền; xếp theo tháng + Excel", ["pdf"]),
   tool("archive", "unzip", "📦", "Giải nén", "Ra thư mục ngay cạnh file nén", ["archive"]),
 ];

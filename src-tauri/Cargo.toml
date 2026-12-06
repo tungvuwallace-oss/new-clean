@@ -66,6 +66,8 @@ argon2 = "0.5"
 # reach the running app; optional start with the computer, hidden in the tray.
 tauri-plugin-single-instance = "2"
 tauri-plugin-autostart = "2"
+# "Giấy tờ & hạn": remind before a CCCD / passport / insurance expires, even from the tray.
+tauri-plugin-notification = "2"
 
 # Disk usage for the home screen (statvfs / GetDiskFreeSpaceExW). Both crates
 # are already in the dependency tree.

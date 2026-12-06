@@ -4086,6 +4086,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             // Quick file search from anywhere: brings BIZZTALK forward with the search box open.
             tauri_plugin_global_shortcut::Builder::new()

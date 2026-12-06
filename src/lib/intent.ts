@@ -68,7 +68,7 @@ const AI_TOOLS: Record<string, [ToolId, ToolMode]> = {
   pdf_rotate: ["pdf", "rotate"], pdf_extract: ["pdf", "extract"], images_to_pdf: ["img2pdf", "img2pdf"],
   office_to_pdf: ["office", "office"], shrink_images: ["shrink", "shrink"], zip: ["archive", "zip"],
   unzip: ["archive", "unzip"], dossier: ["dossier", "dossier"], watermark: ["watermark", "watermark"],
-  transfer: ["transfer", "transfer"], vault: ["vault", "vault"], invoice: ["invoice", "invoice"],
+  transfer: ["transfer", "transfer"], vault: ["vault", "vault"], invoice: ["invoice", "invoice"], papers: ["papers", "papers"],
 };
 const VIEWS: CleanView[] = ["big", "dupes", "old", "junk", "empty", "similar", "blurry", "dark", "shots"];
 const PLACES: Place[] = ["downloads", "desktop", "documents", "pictures"];
@@ -107,6 +107,7 @@ export function parseIntent(input: string): Intent {
   const view = cleanView(t);
   if (has(t, "zalo")) return view ? { kind: "zalo", view } : { kind: "zalo" };
   if (has(t, "hoa don", "invoice", "e invoice", "hddt")) return { kind: "tool", tool: "invoice", mode: "invoice" };
+  if (has(t, "het han", "gia han", "nhac han", "han giay to", "ngay het han", "dang kiem", "bhyt")) return { kind: "tool", tool: "papers", mode: "papers" };
   if (has(t, "ket sat", "ma hoa", "giau file", "cat giay to", "bao mat file")) return { kind: "tool", tool: "vault", mode: "vault" };
   if (has(t, "dien thoai", "qr", "wifi", "wi fi", "gui file sang", "chuyen file sang", "nhan file")) return { kind: "tool", tool: "transfer", mode: "transfer" };
   if (has(t, "dong dau", "watermark", "chen chu", "danh dau ban sao")) {
