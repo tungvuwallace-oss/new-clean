@@ -104,6 +104,7 @@
       }
     },
     "macOS": {
+      "minimumSystemVersion": "10.15",
       "signingIdentity": "-",
       "entitlements": "Entitlements.plist"
     },

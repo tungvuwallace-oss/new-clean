@@ -8,6 +8,8 @@
 
 ## Chọn đúng bản cho máy bạn (QUAN TRỌNG)
 
+Cần **macOS 10.15 (Catalina) trở lên**.
+
 Có 2 bản `.dmg` khác nhau tùy loại chip Mac. **Mở nhầm bản sẽ không mở được app** (không phải lỗi, chỉ là sai bản):
 
 - **Mac dùng chip Apple (M1/M2/M3/M4...)** → tải bản **`BIZZTALK-macOS-apple-silicon-full` (hoặc `-lite`)**.
