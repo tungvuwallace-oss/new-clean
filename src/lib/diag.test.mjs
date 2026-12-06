@@ -1,0 +1,14 @@
+import { scrub, record, entries, report } from "./diag.ts";
+let fail = 0, n = 0;
+const ok = (c, m) => { n++; if (!c) { fail++; console.log("FAIL", m); } };
+ok(scrub("/Users/lan/Documents/Hợp đồng.pdf") === "~/Documents/Hợp đồng.pdf", "mac path");
+ok(scrub("C:\\Users\\Minh Anh\\Desktop\\a.pdf") === "~\\Desktop\\a.pdf", "windows path with a space in the name");
+ok(scrub("key sk-abcdef1234567890") === "key sk-***", "api key hidden");
+record("[bridge] extract_text failed /Users/lan/x.pdf");
+record("[bridge] extract_text failed /Users/lan/x.pdf");
+ok(entries().length === 1 && entries()[0].text.includes("~/x.pdf"), "dedupe + scrub");
+const r = report({ version: "1.0.0", flavor: "full", mode: "full", os: "Macintosh", ram: 16, ai: "Ollama · qwen3:4b" });
+ok(r.includes("Phiên bản: 1.0.0 (Đầy đủ") && r.includes("RAM 16 GB") && r.includes("Lỗi gần đây (1)") && !r.includes("/Users/lan"), "report");
+ok(report({ version: "1.0.0", flavor: "lite", mode: "lite", os: "Windows" }, []).includes("Chưa ghi nhận lỗi"), "no errors");
+console.log(`${n - fail}/${n} pass`);
+process.exit(fail ? 1 : 0);

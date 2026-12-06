@@ -18,6 +18,8 @@
   } from "../stores/settings";
   import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet, backupCreate, backupInspect, backupRestore, pickFolder, pickFilesOf, revealInFileManager, type BackupInfo, type BackupManifest } from "../bridge";
   import { formatBytes } from "../format";
+  import { report as diagReport } from "../diag";
+  import { copyPath } from "../bridge";
   import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
   import { onMount } from "svelte";
   import { t, locale, setLocale, type Locale } from "../i18n";
@@ -154,6 +156,27 @@
       bkErr = String(e);
       bkBusy = false;
     }
+  }
+
+  // "Sao chép thông tin để báo lỗi" — pasted into Zalo/email by the user.
+  let diagCopied = $state(false);
+  async function copyDiag() {
+    const text = diagReport({
+      version: appVersion,
+      flavor: $flavor,
+      mode: $appMode,
+      os: navigator.userAgent.includes("Mac") ? "macOS" : navigator.userAgent.includes("Windows") ? "Windows" : navigator.platform,
+      ram: $cap?.ram_gb,
+      ai: $appMode === "full" ? ($ollama.running ? `Ollama đang chạy · ${$aiModel || "chưa chọn mô hình"}` : "Ollama chưa chạy") : undefined,
+      textSize: $textSize,
+    });
+    try {
+      await copyPath(text);
+    } catch {
+      await navigator.clipboard?.writeText(text).catch(() => {});
+    }
+    diagCopied = true;
+    setTimeout(() => (diagCopied = false), 4000);
   }
 
   // About & updates.
@@ -527,6 +550,11 @@
         </div>
         {#if update?.kind === "newer"}<p class="disclaimer">{$t("about.keep")}</p>{/if}
       {/if}
+      <div class="about-row">
+        <button class="refresh big" onclick={copyDiag}>{$t("about.diag")}</button>
+        {#if diagCopied}<span class="ok">{$t("about.diagDone")}</span>{/if}
+      </div>
+      <p class="disclaimer">{$t("about.diagHint")}</p>
     </section>
   </div>
 </div>

@@ -52,3 +52,4 @@ code lo cấu trúc, AI lo ngôn ngữ. Ba nhóm người dùng: sinh viên, vă
 - **Cỡ chữ** Vừa / Lớn / Rất lớn cho cả app (phím Ctrl/⌘ + − 0), nhớ giữa các lần mở.
 - **Sao lưu & khôi phục** một file .zip (cuộc hỏi đáp, ghi chú, quy tắc, thẻ học, cài đặt; tuỳ chọn kèm dữ liệu đã đọc). Không bao giờ kèm API key. Trước khi khôi phục, dữ liệu hiện tại tự được lưu vào "Sao luu tu dong".
 - **Ghi chú và lịch sử hỏi đáp được lưu lại** (trước đây tắt app là mất; giữ 200 tin gần nhất mỗi cuộc, xoá cuộc thì xoá luôn lịch sử).
+- **Sao chép thông tin để báo lỗi** (Cài đặt → Giới thiệu): phiên bản, loại máy, trạng thái AI và tối đa 40 lỗi gần đây, sẵn để dán vào Zalo. Tên tài khoản trong đường dẫn thay bằng "~", API key bị che; app không tự gửi đi đâu.

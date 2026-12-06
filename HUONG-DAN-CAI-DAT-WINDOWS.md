@@ -63,6 +63,8 @@ Mở **BIZZTALK** từ Start Menu. Lần đầu mở sẽ có màn hình thiết
 - **Sao lưu** (Cài đặt → Sao lưu & chuyển sang máy mới): bấm **Sao lưu vào Tài liệu** → có file `BIZZTALK sao luu <ngày>.zip`. Đánh dấu **Kèm dữ liệu đã đọc** nếu muốn máy mới khỏi phải đọc lại tài liệu (file lớn hơn).
 - **Đổi máy / cài lại máy:** cài BIZZTALK → Cài đặt → **Khôi phục từ file…** → chọn file .zip. Dữ liệu cũ trên máy được tự lưu lại trước, nên chọn nhầm vẫn lấy lại được. API key của chế độ nâng cao không nằm trong file sao lưu — nhập lại nếu dùng.
 
+- **Gặp lỗi?** Cài đặt → Giới thiệu → **Sao chép thông tin để báo lỗi** → dán vào Zalo gửi người hỗ trợ, kèm một câu bạn đang làm gì lúc đó.
+
 ## Cài đặt
 - **Hồ sơ**, **Thư mục theo dõi** (thêm/bỏ, xem tiến trình từng thư mục), **Thiết lập lại trợ lý**.
 

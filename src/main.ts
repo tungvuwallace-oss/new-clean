@@ -8,6 +8,9 @@ import "@fontsource/chakra-petch/600.css";
 import "@fontsource/chakra-petch/700.css";
 import "./app.css";
 import { mount } from "svelte";
+import { startDiag } from "./lib/diag";
+
+startDiag();
 import App from "./App.svelte";
 
 const target = document.getElementById("app");
