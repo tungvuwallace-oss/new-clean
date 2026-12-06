@@ -2,6 +2,8 @@
   // BIZZTALK start screen (design "BIZZTALK · Trang chủ (gọn)"): greeting on a
   // night-mountain scene, one command box, six tool tiles, disk bar + "Dọn nhanh".
   import { onMount, onDestroy } from "svelte";
+  import { history, initActivity } from "../stores/activity";
+  import { monthSummary } from "../month";
   import { getProfile, diskUsage, downloadsFolder, zaloFolders, knownFolder, aiParseCommand, voiceStatus, voiceDownload, voiceTranscribe, onVoiceProgress } from "../bridge";
   import { micSupported, startRecording, type Recording } from "../mic";
   import { t, tr } from "../i18n";
@@ -30,6 +32,18 @@
   });
 
   const usedPct = $derived(disk && disk.total > 0 ? Math.round(((disk.total - disk.free) / disk.total) * 100) : 0);
+  // Disk nearly full: under 10% or under 10 GB free.
+  const lowDisk = $derived(!!disk && disk.total > 0 && (disk.free / disk.total < 0.1 || disk.free < 10 * 1024 ** 3));
+  // "Tháng này BIZZTALK đã giúp bạn…"
+  onMount(() => void initActivity());
+  const month = $derived(monthSummary($history));
+  const monthParts = $derived(
+    [
+      month.trashFiles ? tr("bz.mTrash", { size: formatBytes(month.trashBytes), n: month.trashFiles }) : "",
+      month.sorted ? tr("bz.mSorted", { n: month.sorted }) : "",
+      month.tools ? tr("bz.mTools", { n: month.tools }) : "",
+    ].filter(Boolean),
+  );
   const segColor = $derived(usedPct >= 85 ? "#ED4245" : usedPct >= 70 ? "#F5B83D" : "#3BA55C");
   const lit = $derived(Math.round(usedPct / 5));
 
@@ -235,6 +249,12 @@
       </button>
     </div>
 
+    {#if monthParts.length}
+      <p class="month">✨ {$t("bz.month", { m: month.month })} {monthParts.join(" · ")}</p>
+    {/if}
+    {#if lowDisk && disk}
+      <p class="lowdisk" role="status">⚠️ {$t("bz.lowDisk", { free: formatBytes(disk.free) })}</p>
+    {/if}
     <div class="disk">
       <div class="dlabel">
         <span>{$t("bz.disk")}</span>
@@ -284,6 +304,10 @@
   .tile.locked { opacity: 0.7; }
   .tt { font-size: 17.5px; font-weight: 700; }
   .ts { font-size: 14.5px; color: #a9b5d3; }
+  .month { margin: auto 4px -8px; font-size: 15px; color: #b9ccff; }
+  .lowdisk { margin: 0 4px -8px; font-size: 15px; font-weight: 600; color: #ffb4a8; }
+  .month + .lowdisk { margin-top: 0; }
+  .lowdisk:first-of-type { margin-top: auto; }
   .disk { margin-top: auto; display: flex; align-items: center; gap: 20px; padding: 16px 20px; border-radius: 20px; background: #131b30; border: 1px solid #26335a; }
   .dlabel { display: flex; flex-direction: column; gap: 2px; min-width: 120px; }
   .dlabel span { font-size: 15px; color: #a9b5d3; }
