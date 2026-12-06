@@ -462,6 +462,10 @@ npm run tauri build
 
 File ra nằm ở `src-tauri/target/release/bundle/`.
 
+## Bảo mật
+
+Xem [BAO-MAT.md](BAO-MAT.md): dữ liệu đi đâu, két sắt, API key trong Keychain/Credential Manager, chuyển file an toàn, sao lưu có mật khẩu, và những gì người dùng nên bật thêm (FileVault/BitLocker).
+
 ## Phát hành bản mới cho người dùng (miễn phí)
 
 1. Tăng số phiên bản ở `package.json`, `src-tauri/tauri.conf.json` và `src-tauri/Cargo.toml` (VD `1.0.0` → `1.0.1`).

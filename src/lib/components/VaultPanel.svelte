@@ -15,6 +15,7 @@
     findSensitiveFiles,
     findSensitiveContent,
     onToolProgress,
+    onVaultLocked,
     pickFilesOf,
     pickFolder,
     revealInFileManager,
@@ -49,7 +50,18 @@
     st = await vaultStatus().catch(() => null);
     if (st?.unlocked) entries = await vaultList().catch(() => []);
   }
-  onMount(refresh);
+  onMount(() => {
+    void refresh();
+    // Locked by itself (5 minutes unused, or the window went to the tray): close the list.
+    const off = onVaultLocked((why) => {
+      entries = [];
+      sel = {};
+      err = "";
+      msg = $t(why === "idle" ? "vault.autoLocked" : "vault.hiddenLocked");
+      void refresh();
+    });
+    return () => void off.then((f) => f());
+  });
   // Never leave the vault open behind the user's back.
   onDestroy(() => void vaultLock().catch(() => {}));
 
@@ -69,6 +81,7 @@
   const create = () =>
     act(async () => {
       if (pw.length < 8) throw new Error($t("vault.pwShort"));
+      // The computer double-checks (common / repeated / sequential passwords are refused there).
       if (pw !== pw2) throw new Error($t("vault.pwMismatch"));
       await vaultCreate(pw);
       pw = pw2 = "";
@@ -159,6 +172,7 @@
     <p class="lead">{$t("vault.createLead")}</p>
     <label class="field"><span>{$t("vault.pw")}</span><input type="password" bind:value={pw} autocomplete="new-password" disabled={busy} /></label>
     <label class="field"><span>{$t("vault.pw2")}</span><input type="password" bind:value={pw2} autocomplete="new-password" disabled={busy} /></label>
+    <p class="pwtip">{$t("vault.pwTip")}</p>
     <div class="danger">{$t("vault.noRecovery")}</div>
     <label class="check"><input type="checkbox" bind:checked={understood} /> {$t("vault.understood")}</label>
     <button class="big" onclick={create} disabled={busy || !understood || !pw}>{$t("vault.create")}</button>
@@ -236,6 +250,7 @@
 {#if err}<div class="err" role="alert">{err}</div>{/if}
 
 <style>
+  .pwtip { margin: 0; font-size: 13px; color: var(--ink-soft); line-height: 1.5; }
   .step { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 14px; }
   .step h3 { margin: 0; font-size: 17px; }
   .why { display: block; font-size: 13px; color: var(--ink-faint); margin-top: 2px; }

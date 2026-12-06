@@ -15,6 +15,12 @@
 //!   written to a temp file first; per-file size cap.
 //! - Only the files the user explicitly shared can be downloaded (by index).
 //! - Stops on request, or by itself after 15 minutes without activity.
+//! - Programs and scripts (.exe, .app, .bat, .sh, .apk, macros…) are refused:
+//!   nothing that can run lands on the computer from the network.
+//! - The token is compared in constant time; an address that guesses wrong
+//!   too often is ignored for the rest of the session.
+//! - Every answer carries strict security headers (CSP with a per-page nonce,
+//!   nosniff, no-referrer, no-store, no framing).
 
 use serde::Serialize;
 use std::fs;
@@ -29,6 +35,53 @@ use crate::tools::{commit, stem_of, temp_for, unique_path};
 
 pub const MAX_UPLOAD: u64 = 4 * 1024 * 1024 * 1024;
 pub const IDLE_STOP: Duration = Duration::from_secs(15 * 60);
+/// Wrong-token requests one address may make before it is ignored.
+const MAX_BAD_TRIES: u32 = 20;
+
+/// Files that can run code when opened (or macros that can). Refused on upload.
+const RUNNABLE: &[&str] = &[
+    "exe", "com", "scr", "pif", "cpl", "msi", "msp", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
+    "reg", "lnk", "url", "inf", "dll", "jar", "app", "command", "sh", "bash", "zsh", "csh", "pkg", "mpkg", "dmg", "workflow", "scpt",
+    "applescript", "terminal", "webloc", "dylib", "so", "run", "appimage", "deb", "rpm", "apk", "xapk", "ipa", "docm", "xlsm", "pptm",
+    "dotm", "xltm", "potm", "ppam", "xlam", "iso", "img", "vhd", "vhdx",
+];
+
+/// True when `name` is a program, script, installer or macro document.
+pub fn is_runnable(name: &str) -> bool {
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    RUNNABLE.contains(&ext.as_str())
+}
+
+/// Same-length byte comparison that does not stop at the first difference.
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Headers sent with every answer. `nonce` allows the page's own script only.
+fn secure(resp: tiny_http::Response<impl Read>, nonce: Option<&str>) -> tiny_http::Response<impl Read> {
+    let csp = match nonce {
+        Some(n) => format!(
+            "default-src 'none'; script-src 'nonce-{n}'; style-src 'nonce-{n}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        ),
+        None => "default-src 'none'; sandbox; frame-ancestors 'none'".into(),
+    };
+    let mut r = resp;
+    for h in [
+        format!("Content-Security-Policy: {csp}"),
+        "X-Content-Type-Options: nosniff".into(),
+        "Referrer-Policy: no-referrer".into(),
+        "X-Frame-Options: DENY".into(),
+        "Cache-Control: no-store".into(),
+        "Cross-Origin-Resource-Policy: same-origin".into(),
+        "Permissions-Policy: camera=(), microphone=(), geolocation=()".into(),
+    ] {
+        r = r.with_header(h.parse::<tiny_http::Header>().unwrap());
+    }
+    r
+}
 
 #[derive(Serialize, Clone, Debug)]
 pub struct TransferInfo {
@@ -302,6 +355,7 @@ fn serve(
     let last = AtomicU64::new(0);
     let started = Instant::now();
     let prefix = format!("/{token}/");
+    let mut bad: std::collections::HashMap<IpAddr, u32> = std::collections::HashMap::new();
     loop {
         if stop_flag.load(Ordering::SeqCst) {
             on_event(TransferEvent::Stopped { reason: "stopped".into() });
@@ -323,43 +377,56 @@ fn serve(
             Err(_) => continue,
         };
         // Only devices on the local network (private / link-local addresses).
-        if !req.remote_addr().map(|a| is_local_peer(a.ip())).unwrap_or(false) {
+        let Some(peer) = req.remote_addr().map(|a| a.ip()).filter(|ip| is_local_peer(*ip)) else {
             continue; // dropping the request closes the connection without an answer
+        };
+        if bad.get(&peer).copied().unwrap_or(0) >= MAX_BAD_TRIES {
+            continue; // too many wrong guesses: unanswered (tiny_http closes it with a bare 500)
         }
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("").to_string();
-        // Some scanners / browsers drop the trailing slash: send them to the page.
-        if path == prefix.trim_end_matches('/') {
-            last.store(started.elapsed().as_secs(), Ordering::Relaxed);
-            let loc = format!("Location: {prefix}").parse::<tiny_http::Header>().unwrap();
-            let _ = req.respond(tiny_http::Response::empty(302).with_header(loc));
-            continue;
-        }
-        if !path.starts_with(&prefix) {
-            let _ = req.respond(tiny_http::Response::empty(404));
+        // "/<token>" or "/<token>/<rest>", token compared in constant time.
+        let after = path.strip_prefix('/').unwrap_or("");
+        let (given, tail) = match after.split_once('/') {
+            Some((g, t)) => (g, Some(t)),
+            None => (after, None),
+        };
+        if !ct_eq(given.as_bytes(), token.as_bytes()) {
+            *bad.entry(peer).or_insert(0) += 1;
+            let _ = req.respond(secure(tiny_http::Response::empty(404), None));
             continue;
         }
         last.store(started.elapsed().as_secs(), Ordering::Relaxed);
-        let rest = &path[prefix.len()..];
+        // Some scanners / browsers drop the trailing slash: send them to the page.
+        let Some(rest) = tail else {
+            let loc = format!("Location: {prefix}").parse::<tiny_http::Header>().unwrap();
+            let _ = req.respond(secure(tiny_http::Response::empty(302).with_header(loc), None));
+            continue;
+        };
         match (req.method(), rest) {
             // Link checkers (some QR apps, chat previews) ask with HEAD first.
             (tiny_http::Method::Head, "") => {
                 let resp = tiny_http::Response::empty(200)
                     .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap());
-                let _ = req.respond(resp);
+                let _ = req.respond(secure(resp, None));
             }
             (tiny_http::Method::Get, "") => {
-                let page = page_html(&shared);
+                let nonce = random_token().unwrap_or_else(|_| "x".into());
+                let page = page_html(&shared, &nonce);
                 let resp = tiny_http::Response::from_string(page)
-                    .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap())
-                    .with_header("Cache-Control: no-store".parse::<tiny_http::Header>().unwrap());
-                let _ = req.respond(resp);
+                    .with_header("Content-Type: text/html; charset=utf-8".parse::<tiny_http::Header>().unwrap());
+                let _ = req.respond(secure(resp, Some(&nonce)));
             }
             (tiny_http::Method::Put, "up") => {
                 let name = sanitize_name(&query_param(&url, "name").unwrap_or_default());
+                if is_runnable(&name) {
+                    let msg = "Không nhận chương trình / file cài đặt / file có macro (vì an toàn cho máy tính)";
+                    let _ = req.respond(secure(tiny_http::Response::from_string(msg).with_status_code(415), None));
+                    continue;
+                }
                 let declared = req.body_length().map(|n| n as u64);
                 if declared.map(|n| n > MAX_UPLOAD).unwrap_or(false) {
-                    let _ = req.respond(tiny_http::Response::from_string("too large").with_status_code(413));
+                    let _ = req.respond(secure(tiny_http::Response::from_string("File quá lớn (tối đa 4 GB)").with_status_code(413), None));
                     continue;
                 }
                 let mut req = req;
@@ -370,10 +437,10 @@ fn serve(
                             path: p.to_string_lossy().to_string(),
                             size,
                         });
-                        let _ = req.respond(tiny_http::Response::from_string("ok"));
+                        let _ = req.respond(secure(tiny_http::Response::from_string("ok"), None));
                     }
                     Err(e) => {
-                        let _ = req.respond(tiny_http::Response::from_string(e).with_status_code(400));
+                        let _ = req.respond(secure(tiny_http::Response::from_string(e).with_status_code(400), None));
                     }
                 }
             }
@@ -390,16 +457,16 @@ fn serve(
                         let resp = tiny_http::Response::from_file(f)
                             .with_header(cd.parse::<tiny_http::Header>().unwrap())
                             .with_header("Content-Type: application/octet-stream".parse::<tiny_http::Header>().unwrap());
-                        let _ = req.respond(resp);
+                        let _ = req.respond(secure(resp, None));
                         on_event(TransferEvent::Sent { name });
                     }
                     None => {
-                        let _ = req.respond(tiny_http::Response::empty(404));
+                        let _ = req.respond(secure(tiny_http::Response::empty(404), None));
                     }
                 }
             }
             _ => {
-                let _ = req.respond(tiny_http::Response::empty(404));
+                let _ = req.respond(secure(tiny_http::Response::empty(404), None));
             }
         }
     }
@@ -443,7 +510,7 @@ fn html_escape(s: &str) -> String {
 }
 
 /// The page the phone sees (Vietnamese, large touch targets, no external assets).
-fn page_html(shared: &[PathBuf]) -> String {
+fn page_html(shared: &[PathBuf], nonce: &str) -> String {
     let mut list = String::new();
     for (i, p) in shared.iter().enumerate() {
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -454,13 +521,13 @@ fn page_html(shared: &[PathBuf]) -> String {
     } else {
         format!("<h2>Tải từ máy tính về điện thoại</h2>{list}")
     };
-    PAGE.replace("{{SHARED}}", &shared_block)
+    PAGE.replace("{{SHARED}}", &shared_block).replace("{{NONCE}}", nonce)
 }
 
 const PAGE: &str = r#"<!doctype html><html lang="vi"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BIZZTALK — Gửi file</title>
-<style>
+<style nonce="{{NONCE}}">
 body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#0d1424;color:#eef2fb}
 main{max-width:520px;margin:0 auto;padding:24px 18px 40px}
 h1{font-size:26px;margin:4px 0 6px}h2{font-size:19px;margin:28px 0 10px}
@@ -481,14 +548,14 @@ a.dl{display:block;padding:16px;margin:8px 0;border-radius:12px;background:#161f
 <div class="bar"><i id="bar"></i></div>
 <div id="log"></div>
 {{SHARED}}
-</main><script>
+</main><script nonce="{{NONCE}}">
 const f=document.getElementById('f'),go=document.getElementById('go'),log=document.getElementById('log'),bar=document.getElementById('bar');
 f.onchange=()=>{go.disabled=!f.files.length;go.textContent=f.files.length?('Gửi '+f.files.length+' file'):'Gửi'};
 function row(t,c){const d=document.createElement('div');d.className='row';d.innerHTML='<span></span><span class="'+c+'"></span>';d.children[0].textContent=t;log.prepend(d);return d.children[1]}
 function up(file){return new Promise(res=>{const st=row(file.name,'');st.textContent='Đang gửi…';
 const x=new XMLHttpRequest();x.open('PUT','up?name='+encodeURIComponent(file.name));
 x.upload.onprogress=e=>{if(e.lengthComputable)bar.style.width=(e.loaded/e.total*100)+'%'};
-x.onload=()=>{const ok=x.status==200;st.textContent=ok?'Đã gửi ✓':'Lỗi';st.className=ok?'ok':'err';res()};
+x.onload=()=>{const ok=x.status==200;st.textContent=ok?'Đã gửi ✓':(x.responseText||'Lỗi');st.className=ok?'ok':'err';res()};
 x.onerror=()=>{st.textContent='Mất kết nối';st.className='err';res()};x.send(file)})}
 go.onclick=async()=>{go.disabled=true;for(const file of f.files){bar.style.width='0';await up(file)}f.value='';go.textContent='Gửi'};
 </script></body></html>"#;
@@ -564,12 +631,39 @@ mod tests {
         let redir = http("GET /tok123 HTTP/1.0\r\n\r\n", b"");
         assert!(redir.starts_with("HTTP/1.0 302") && redir.contains("Location: /tok123/"), "{redir}");
         assert!(http("HEAD /tok123/ HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 200"));
+        // Security headers, a nonce'd script, and no programs from the network.
+        assert!(page.contains("X-Content-Type-Options: nosniff") && page.contains("Referrer-Policy: no-referrer"));
+        let nonce = page.split("script-src 'nonce-").nth(1).unwrap().split('\'').next().unwrap().to_string();
+        assert!(page.contains(&format!("<script nonce=\"{nonce}\">")), "page script carries the header's nonce");
+        let exe = http("PUT /tok123/up?name=hoa-don.pdf.exe HTTP/1.0\r\nContent-Length: 2\r\n\r\n", b"MZ");
+        assert!(exe.starts_with("HTTP/1.0 415"), "{exe}");
+        assert!(!dest.join("hoa-don.pdf.exe").exists());
+        // Prefix of the token is not the token; "/tok1234" neither.
+        assert!(http("GET /tok12/ HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 404"));
+        assert!(http("GET /tok1234/ HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 404"));
+        // Guessing: after too many wrong tokens this address is ignored, even with the right one.
+        for _ in 0..MAX_BAD_TRIES {
+            http("GET /guess/ HTTP/1.0\r\n\r\n", b"");
+        }
+        let blocked = http("GET /tok123/ HTTP/1.0\r\n\r\n", b"");
+        assert!(!blocked.contains(" 200") && !blocked.contains("Gửi file"), "blocked address gets nothing: {blocked}");
         stop.store(true, Ordering::SeqCst);
         h.join().unwrap();
         let ev = got.lock().unwrap();
         assert!(ev.iter().any(|e| matches!(e, TransferEvent::Received { size: 5, .. })));
         assert!(ev.iter().any(|e| matches!(e, TransferEvent::Stopped { .. })));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn programs_and_macros_are_runnable() {
+        for n in ["setup.exe", "Hoa don.PDF.EXE", "a.bat", "x.app", "s.sh", "m.docm", "q.apk", "z.lnk", "d.dmg"] {
+            assert!(is_runnable(n), "{n}");
+        }
+        for n in ["ảnh.jpg", "hop-dong.pdf", "bang.xlsx", "video.mp4", "ghi-am.m4a", "exe", "file"] {
+            assert!(!is_runnable(n), "{n}");
+        }
+        assert!(ct_eq(b"abc", b"abc") && !ct_eq(b"abc", b"abd") && !ct_eq(b"abc", b"ab"));
     }
 
     #[test]

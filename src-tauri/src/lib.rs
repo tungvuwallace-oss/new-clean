@@ -2474,6 +2474,16 @@ fn setup_ollama_runtime(app: tauri::AppHandle) -> Result<(), String> {
         emit("error", total_mb, total_mb, Some(m.clone()));
         return Err(m);
     }
+    // Only run what Apple has checked: a valid Developer ID signature, notarized.
+    let signed = Command::new("codesign").args(["--verify", "--deep", "--strict"]).arg(&src_app).status().map(|s| s.success()).unwrap_or(false)
+        && Command::new("spctl").args(["--assess", "--type", "execute"]).arg(&src_app).status().map(|s| s.success()).unwrap_or(false);
+    if !signed {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+        let _ = std::fs::remove_file(&zip_path);
+        let m = "File Ollama tải về không có chữ ký hợp lệ của Apple — đã huỷ để an toàn. Hãy tải từ ollama.com.".to_string();
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
 
     emit("installing", total_mb, total_mb, None);
     std::fs::create_dir_all(&runtime_dir).map_err(|e| e.to_string())?;
@@ -2545,9 +2555,36 @@ fn setup_ollama_runtime(app: tauri::AppHandle) -> Result<(), String> {
     emit("starting", total_mb, total_mb, None);
     let bin = ollama_runtime_binary(&app)
         .ok_or_else(|| "Không tìm thấy ollama.exe trong runtime".to_string())?;
+    // A signature that is present but broken means the file was changed: never run it.
+    if let Err(m) = check_authenticode(&bin) {
+        let _ = std::fs::remove_dir_all(&runtime_dir);
+        emit("error", total_mb, total_mb, Some(m.clone()));
+        return Err(m);
+    }
     spawn_and_wait_serve(&app, &bin);
     emit("done", total_mb, total_mb, None);
     Ok(())
+}
+
+/// Windows: refuse an executable whose Authenticode signature is tampered/invalid,
+/// or validly signed by someone other than Ollama. (Unsigned: allowed — HTTPS from ollama.com.)
+#[cfg(target_os = "windows")]
+fn check_authenticode(exe: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const PS: &str = "$s = Get-AuthenticodeSignature -LiteralPath $env:BZ_EXE; Write-Output (\"$($s.Status)|$($s.SignerCertificate.Subject)\")";
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", PS])
+        .env("BZ_EXE", exe)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let (status, subject) = text.split_once('|').unwrap_or((text.as_str(), ""));
+    match status {
+        "Valid" if subject.to_lowercase().contains("ollama") => Ok(()),
+        "NotSigned" => Ok(()),
+        _ => Err(format!("ollama.exe có chữ ký không hợp lệ ({status}) — đã huỷ để an toàn. Hãy tải từ ollama.com.")),
+    }
 }
 
 /// The current OS, so the frontend can hide platform-specific UI (e.g. the macOS
@@ -3910,29 +3947,37 @@ fn app_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
 
 /// Save everything worth keeping into one .zip in `dest_dir` (default: Documents).
 #[tauri::command(async)]
-fn backup_create(dest_dir: Option<String>, with_index: bool, app: tauri::AppHandle, state: State<AppState>) -> Result<backup::BackupInfo, String> {
+fn backup_create(dest_dir: Option<String>, with_index: bool, password: Option<String>, app: tauri::AppHandle, state: State<AppState>) -> Result<backup::BackupInfo, String> {
     let dir = match dest_dir {
         Some(d) if !d.is_empty() => PathBuf::from(d),
         _ => app.path().document_dir().map_err(|e| e.to_string())?,
     };
-    let dest = tools::unique_path(&dir, &format!("BIZZTALK sao luu {}", backup::today()), "zip");
+    let password = password.filter(|p| !p.is_empty());
+    let ext = if password.is_some() { backup::LOCKED_EXT } else { "zip" };
+    let dest = tools::unique_path(&dir, &format!("BIZZTALK sao luu {}", backup::today()), ext);
     let guard = state.db.lock().unwrap();
     let db = if with_index { guard.as_ref() } else { None };
-    backup::create(&dest, &app_dirs(&app), db, env!("CARGO_PKG_VERSION"), &backup::today())
+    match password {
+        Some(pw) => backup::create_locked(&dest, &app_dirs(&app), db, env!("CARGO_PKG_VERSION"), &backup::today(), &pw),
+        None => backup::create(&dest, &app_dirs(&app), db, env!("CARGO_PKG_VERSION"), &backup::today()),
+    }
 }
 
-/// What is inside a backup (shown before restoring).
+/// What is inside a backup (shown before restoring). A locked backup answers
+/// `CAN_MAT_KHAU` until its password is given.
 #[tauri::command(async)]
-fn backup_inspect(path: String) -> Result<backup::Manifest, String> {
-    backup::inspect(Path::new(&path))
+fn backup_inspect(path: String, password: Option<String>) -> Result<backup::Manifest, String> {
+    let o = backup::open_backup(Path::new(&path), password.as_deref())?;
+    backup::inspect(&o.path)
 }
 
 /// Restore a backup. The current data is first saved to "Sao luu tu dong" inside the
 /// app's folder, so a mistaken restore can be undone. The screen reloads afterwards.
 #[tauri::command(async)]
-fn backup_restore(path: String, app: tauri::AppHandle, state: State<AppState>) -> Result<Vec<String>, String> {
+fn backup_restore(path: String, password: Option<String>, app: tauri::AppHandle, state: State<AppState>) -> Result<Vec<String>, String> {
     use tauri_plugin_store::StoreExt;
-    let zip = PathBuf::from(&path);
+    let opened = backup::open_backup(Path::new(&path), password.as_deref())?;
+    let zip = opened.path.clone();
     let m = backup::inspect(&zip)?;
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let safety_dir = data_dir.join("Sao luu tu dong");
@@ -4023,6 +4068,16 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
+            // Vault: lock by itself after 5 minutes unused (the screen is told so it can show the lock).
+            {
+                let h = app.handle().clone();
+                std::thread::spawn(move || loop {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    if vault::lock_if_idle(vault::IDLE_LOCK) {
+                        let _ = h.emit("vault-locked", "idle");
+                    }
+                });
+            }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir).ok();
             let indexes_dir = dir.join("indexes");
@@ -4085,6 +4140,11 @@ pub fn run() {
                 if w.label() == "main" && w.app_handle().try_state::<openwith::OpenState>().is_some_and(|s| s.keep()) {
                     api.prevent_close();
                     let _ = w.hide();
+                    // Out of sight = locked: nobody can open the vault from a hidden window.
+                    if vault::is_unlocked() {
+                        vault::lock();
+                        let _ = w.app_handle().emit("vault-locked", "hidden");
+                    }
                 }
             }
         })

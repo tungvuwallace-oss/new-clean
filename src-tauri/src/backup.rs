@@ -4,6 +4,9 @@
 //!
 //! KHÔNG bao giờ đưa vào: API key của chế độ nâng cao (cloud.json), bộ nhớ đệm, mô
 //! hình AI. Két an toàn đã nằm trong thư mục Tài liệu và tự mã hoá — không cần ở đây.
+//!
+//! Tuỳ chọn ĐẶT MẬT KHẨU: file `.bizztalk` mã hoá toàn bộ bản sao lưu (Argon2id +
+//! XChaCha20-Poly1305, giống két sắt) — mất file/USB cũng không ai đọc được.
 
 use std::fs;
 use std::io::{Read, Write};
@@ -11,6 +14,53 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST: &str = "bizztalk-sao-luu.json";
 pub const INDEX_DB: &str = "global.db";
+/// Extension of a password-locked backup.
+pub const LOCKED_EXT: &str = "bizztalk";
+/// Error the screen recognises: "this backup needs its password".
+pub const NEED_PASSWORD: &str = "CAN_MAT_KHAU";
+
+/// A decrypted copy of a locked backup, deleted as soon as it goes out of scope.
+pub struct Opened {
+    pub path: PathBuf,
+    temp: bool,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        if self.temp {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Plain backups open as they are; locked ones are decrypted to a private temp file.
+pub fn open_backup(path: &Path, password: Option<&str>) -> Result<Opened, String> {
+    if !crate::vault::is_password_file(path) {
+        return Ok(Opened { path: path.to_path_buf(), temp: false });
+    }
+    let pw = password.filter(|p| !p.is_empty()).ok_or(NEED_PASSWORD)?;
+    let mut rnd = [0u8; 8];
+    getrandom::getrandom(&mut rnd).map_err(|e| e.to_string())?;
+    let name: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = std::env::temp_dir().join(format!("bizztalk-restore-{name}.zip"));
+    crate::vault::decrypt_file_with_password(path, &tmp, pw)?;
+    Ok(Opened { path: tmp, temp: true })
+}
+
+/// Same as [`create`], then the zip is encrypted with `password` into `dest` (.bizztalk).
+pub fn create_locked(dest: &Path, dirs: &[PathBuf], index: Option<&rusqlite::Connection>, version: &str, today: &str, password: &str) -> Result<BackupInfo, String> {
+    if let Some(why) = crate::vault::weak_password(password) {
+        return Err(why);
+    }
+    let plain = dest.with_extension("zip.part");
+    let mut info = create(&plain, dirs, index, version, today)?;
+    let r = crate::vault::encrypt_file_with_password(&plain, dest, password, 64 * 1024, 3);
+    let _ = fs::remove_file(&plain);
+    r?;
+    info.path = dest.to_string_lossy().to_string();
+    info.size = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    Ok(info)
+}
 /// Settings files that are never copied (secrets, caches).
 const NEVER: &[&str] = &["cloud.json", "phash-cache.json", MANIFEST];
 
@@ -191,6 +241,23 @@ mod tests {
         let v: String = rusqlite::Connection::open(&newdb).unwrap().query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
         assert_eq!(v, "tóm tắt hợp đồng");
         assert!(!fresh.join("cloud.json").exists());
+
+        // Password-locked backup: unreadable without the password, restores with it.
+        let locked = base.join("BIZZTALK sao luu.bizztalk");
+        assert!(create_locked(&locked, &[data.clone()], None, "1.0.0", "2026-12-05", "12345678").is_err(), "weak password refused");
+        create_locked(&locked, &[data.clone()], Some(&db), "1.0.0", "2026-12-05", "hoa-sen-tren-ho").unwrap();
+        let raw = fs::read(&locked).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"notes.") && !raw.windows(4).any(|w| w == b"PK\x03\x04"), "nothing readable inside");
+        assert_eq!(open_backup(&locked, None).err().as_deref(), Some(NEED_PASSWORD));
+        assert!(open_backup(&locked, Some("sai-mat-khau-nhe")).is_err());
+        let tmp_path;
+        {
+            let o = open_backup(&locked, Some("hoa-sen-tren-ho")).unwrap();
+            tmp_path = o.path.clone();
+            assert_eq!(inspect(&o.path).unwrap().files, vec!["notes.json", "sessions.json", INDEX_DB]);
+        }
+        assert!(!tmp_path.exists(), "decrypted copy deleted right after use");
+        assert!(!open_backup(&zip, None).unwrap().temp, "plain backups open as they are");
 
         // Settings-only backup, and a random zip is refused.
         let small = base.join("nho.zip");

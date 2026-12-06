@@ -32,7 +32,8 @@ jobs:
         with:
           workspaces: src-tauri
           key: ${{ matrix.flavor }}
-      - run: npm install
+      # npm ci: exactly the versions in package-lock.json, checked against their hashes.
+      - run: npm ci
       - name: Build (${{ matrix.flavor }})
         shell: bash
         run: |
@@ -58,12 +59,24 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist-release
           merge-multiple: true
+      # Mã kiểm tra: người tải so được file có đúng là file do GitHub build ra không
+      # (xem BAO-MAT.md, mục "Kiểm tra file tải về").
+      - name: Mã kiểm tra SHA-256
+        run: cd dist-release && sha256sum BIZZTALK-* > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # Chứng nhận nguồn gốc: ký rằng file được build từ đúng mã nguồn, đúng tag này.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist-release/BIZZTALK-*
       - uses: softprops/action-gh-release@v2
         with:
           draft: true

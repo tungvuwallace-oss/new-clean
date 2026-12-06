@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Core + dialog + store + opener + clipboard capabilities for the main window.",
+  "description": "Core + dialog + store + opener + clipboard for the main window. Opening programs/scripts is denied; only https and OS settings links open.",
   "windows": [
     "main"
   ],
@@ -23,6 +23,286 @@
       "allow": [
         {
           "path": "**"
+        }
+      ],
+      "deny": [
+        {
+          "path": "**/*.app"
+        },
+        {
+          "path": "**/*.exe"
+        },
+        {
+          "path": "**/*.com"
+        },
+        {
+          "path": "**/*.command"
+        },
+        {
+          "path": "**/*.sh"
+        },
+        {
+          "path": "**/*.bash"
+        },
+        {
+          "path": "**/*.zsh"
+        },
+        {
+          "path": "**/*.csh"
+        },
+        {
+          "path": "**/*.bat"
+        },
+        {
+          "path": "**/*.cmd"
+        },
+        {
+          "path": "**/*.ps1"
+        },
+        {
+          "path": "**/*.psm1"
+        },
+        {
+          "path": "**/*.vbs"
+        },
+        {
+          "path": "**/*.vbe"
+        },
+        {
+          "path": "**/*.js"
+        },
+        {
+          "path": "**/*.jse"
+        },
+        {
+          "path": "**/*.wsf"
+        },
+        {
+          "path": "**/*.wsh"
+        },
+        {
+          "path": "**/*.msi"
+        },
+        {
+          "path": "**/*.msp"
+        },
+        {
+          "path": "**/*.pkg"
+        },
+        {
+          "path": "**/*.mpkg"
+        },
+        {
+          "path": "**/*.dmg"
+        },
+        {
+          "path": "**/*.jar"
+        },
+        {
+          "path": "**/*.lnk"
+        },
+        {
+          "path": "**/*.scr"
+        },
+        {
+          "path": "**/*.pif"
+        },
+        {
+          "path": "**/*.cpl"
+        },
+        {
+          "path": "**/*.hta"
+        },
+        {
+          "path": "**/*.reg"
+        },
+        {
+          "path": "**/*.workflow"
+        },
+        {
+          "path": "**/*.scpt"
+        },
+        {
+          "path": "**/*.applescript"
+        },
+        {
+          "path": "**/*.terminal"
+        },
+        {
+          "path": "**/*.url"
+        },
+        {
+          "path": "**/*.webloc"
+        },
+        {
+          "path": "**/*.inf"
+        },
+        {
+          "path": "**/*.dll"
+        },
+        {
+          "path": "**/*.so"
+        },
+        {
+          "path": "**/*.dylib"
+        },
+        {
+          "path": "**/*.run"
+        },
+        {
+          "path": "**/*.appimage"
+        },
+        {
+          "path": "**/*.deb"
+        },
+        {
+          "path": "**/*.rpm"
+        },
+        {
+          "path": "**/*.APP"
+        },
+        {
+          "path": "**/*.EXE"
+        },
+        {
+          "path": "**/*.COM"
+        },
+        {
+          "path": "**/*.COMMAND"
+        },
+        {
+          "path": "**/*.SH"
+        },
+        {
+          "path": "**/*.BASH"
+        },
+        {
+          "path": "**/*.ZSH"
+        },
+        {
+          "path": "**/*.CSH"
+        },
+        {
+          "path": "**/*.BAT"
+        },
+        {
+          "path": "**/*.CMD"
+        },
+        {
+          "path": "**/*.PS1"
+        },
+        {
+          "path": "**/*.PSM1"
+        },
+        {
+          "path": "**/*.VBS"
+        },
+        {
+          "path": "**/*.VBE"
+        },
+        {
+          "path": "**/*.JS"
+        },
+        {
+          "path": "**/*.JSE"
+        },
+        {
+          "path": "**/*.WSF"
+        },
+        {
+          "path": "**/*.WSH"
+        },
+        {
+          "path": "**/*.MSI"
+        },
+        {
+          "path": "**/*.MSP"
+        },
+        {
+          "path": "**/*.PKG"
+        },
+        {
+          "path": "**/*.MPKG"
+        },
+        {
+          "path": "**/*.DMG"
+        },
+        {
+          "path": "**/*.JAR"
+        },
+        {
+          "path": "**/*.LNK"
+        },
+        {
+          "path": "**/*.SCR"
+        },
+        {
+          "path": "**/*.PIF"
+        },
+        {
+          "path": "**/*.CPL"
+        },
+        {
+          "path": "**/*.HTA"
+        },
+        {
+          "path": "**/*.REG"
+        },
+        {
+          "path": "**/*.WORKFLOW"
+        },
+        {
+          "path": "**/*.SCPT"
+        },
+        {
+          "path": "**/*.APPLESCRIPT"
+        },
+        {
+          "path": "**/*.TERMINAL"
+        },
+        {
+          "path": "**/*.URL"
+        },
+        {
+          "path": "**/*.WEBLOC"
+        },
+        {
+          "path": "**/*.INF"
+        },
+        {
+          "path": "**/*.DLL"
+        },
+        {
+          "path": "**/*.SO"
+        },
+        {
+          "path": "**/*.DYLIB"
+        },
+        {
+          "path": "**/*.RUN"
+        },
+        {
+          "path": "**/*.APPIMAGE"
+        },
+        {
+          "path": "**/*.DEB"
+        },
+        {
+          "path": "**/*.RPM"
+        }
+      ]
+    },
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "x-apple.systempreferences:*"
+        },
+        {
+          "url": "ms-settings:*"
         }
       ]
     }

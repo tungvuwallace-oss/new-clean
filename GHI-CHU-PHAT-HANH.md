@@ -22,3 +22,12 @@ Hướng dẫn đầy đủ có hình: xem `HUONG-DAN-CAI-DAT.md` (Mac) và `HUO
 ## Cập nhật
 
 Cài bản mới đè lên bản cũ — tài liệu, cài đặt và lịch sử hỏi đáp được giữ nguyên. Trong app: **Cài đặt → Giới thiệu → Kiểm tra bản mới**.
+
+## Kiểm tra file tải về (không bắt buộc)
+
+Mỗi bản phát hành có file `SHA256SUMS.txt` chứa mã kiểm tra của từng file cài. Tải từ trang khác ngoài trang Releases này thì **đừng cài**. Muốn chắc chắn file không bị sửa:
+
+- **Mac:** mở Terminal, gõ `shasum -a 256 ` (có dấu cách), kéo file .dmg vào, Enter.
+- **Windows:** mở PowerShell, gõ `Get-FileHash ` (có dấu cách), kéo file .exe vào, Enter.
+
+Dãy chữ số hiện ra phải **giống hệt** dòng của file đó trong `SHA256SUMS.txt`.

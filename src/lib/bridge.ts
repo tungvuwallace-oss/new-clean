@@ -1142,8 +1142,15 @@ export const quickSearchFiles = (q: string) =>
   });
 /** Turn the system-wide ⌘⇧Space / Ctrl+Shift+Space shortcut on or off. */
 export const setSearchShortcut = (enabled: boolean) => tool<boolean>("set_search_shortcut", { enabled }, () => enabled);
-/** Open a file with its default app. */
+/** Programs and scripts BIZZTALK never launches (the capability denies them too):
+ * a file that only looks like a document must not run. They are shown in their folder instead. */
+export const RUNNABLE = /\.(app|exe|com|command|sh|bash|zsh|csh|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|pkg|mpkg|dmg|jar|lnk|scr|pif|cpl|hta|reg|workflow|scpt|applescript|terminal|url|webloc|inf|dll|so|dylib|run|appimage|deb|rpm)$/i;
+/** Open a file with its default app (programs/scripts: show in folder instead). */
 export async function openFilePath(path: string): Promise<void> {
+  if (RUNNABLE.test(path.replace(/[\\/]+$/, ""))) {
+    await revealItemInDir(path);
+    return;
+  }
   const { openPath } = await import("@tauri-apps/plugin-opener");
   await openPath(path);
 }
@@ -1493,6 +1500,15 @@ export async function onOpenFiles(cb: () => void): Promise<UnlistenFn> {
   }
 }
 
+/** The vault locked by itself ("idle" after 5 minutes, "hidden" when the window went to the tray). */
+export async function onVaultLocked(cb: (why: string) => void): Promise<UnlistenFn> {
+  try {
+    return await listen<string>("vault-locked", (e) => cb(e.payload));
+  } catch {
+    return () => {};
+  }
+}
+
 export async function alwaysReadyGet(): Promise<boolean> {
   try {
     return await invoke<boolean>("always_ready_get");
@@ -1523,13 +1539,15 @@ export interface BackupManifest {
 }
 
 /** Save the app's data into one .zip (default folder: Documents). */
-export async function backupCreate(withIndex: boolean, destDir?: string): Promise<BackupInfo> {
-  return await invoke<BackupInfo>("backup_create", { destDir: destDir ?? null, withIndex });
+export async function backupCreate(withIndex: boolean, destDir?: string, password?: string): Promise<BackupInfo> {
+  return await invoke<BackupInfo>("backup_create", { destDir: destDir ?? null, withIndex, password: password || null });
 }
-export async function backupInspect(path: string): Promise<BackupManifest> {
-  return await invoke<BackupManifest>("backup_inspect", { path });
+/** Error text of a locked backup asked for without (the right) password. */
+export const BACKUP_NEEDS_PASSWORD = "CAN_MAT_KHAU";
+export async function backupInspect(path: string, password?: string): Promise<BackupManifest> {
+  return await invoke<BackupManifest>("backup_inspect", { path, password: password || null });
 }
 /** Restore a backup (the current data is saved first inside the app's folder). */
-export async function backupRestore(path: string): Promise<string[]> {
-  return await invoke<string[]>("backup_restore", { path });
+export async function backupRestore(path: string, password?: string): Promise<string[]> {
+  return await invoke<string[]>("backup_restore", { path, password: password || null });
 }

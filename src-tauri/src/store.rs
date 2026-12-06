@@ -1350,7 +1350,7 @@ pub fn ascii_folder_name(label: &str) -> String {
     if name.trim().is_empty() { "Khac".to_string() } else { name.trim().to_string() }
 }
 
-fn strip_accents(s: &str) -> String {
+pub fn strip_accents(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             'à'|'á'|'ả'|'ã'|'ạ'|'ă'|'ằ'|'ắ'|'ẳ'|'ẵ'|'ặ'|'â'|'ầ'|'ấ'|'ẩ'|'ẫ'|'ậ' => 'a',

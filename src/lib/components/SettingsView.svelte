@@ -16,7 +16,7 @@
     setTextSize,
     type TextSize,
   } from "../stores/settings";
-  import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet, backupCreate, backupInspect, backupRestore, pickFolder, pickFilesOf, revealInFileManager, type BackupInfo, type BackupManifest } from "../bridge";
+  import { ocrStatus, ping, openExternal, alwaysReadyGet, alwaysReadySet, backupCreate, backupInspect, backupRestore, BACKUP_NEEDS_PASSWORD, pickFolder, pickFilesOf, revealInFileManager, type BackupInfo, type BackupManifest } from "../bridge";
   import { formatBytes } from "../format";
   import { report as diagReport } from "../diag";
   import { copyPath } from "../bridge";
@@ -123,14 +123,25 @@
   let bkErr = $state("");
   let rsPath = $state("");
   let rsInfo = $state<BackupManifest | null>(null);
+  // Optional password on the backup file (.bizztalk) — and asked for when restoring one.
+  let bkLock = $state(false);
+  let bkPw = $state("");
+  let bkPw2 = $state("");
+  let rsNeedPw = $state(false);
+  let rsPw = $state("");
   async function doBackup(choose: boolean) {
     bkErr = "";
     bkDone = null;
+    if (bkLock) {
+      if (bkPw.length < 8) return void (bkErr = $t("vault.pwShort"));
+      if (bkPw !== bkPw2) return void (bkErr = $t("vault.pwMismatch"));
+    }
     const dir = choose ? await pickFolder() : undefined;
     if (choose && !dir) return;
     bkBusy = true;
     try {
-      bkDone = await backupCreate(bkIndex, dir ?? undefined);
+      bkDone = await backupCreate(bkIndex, dir ?? undefined, bkLock ? bkPw : undefined);
+      bkPw = bkPw2 = "";
     } catch (e) {
       bkErr = String(e);
     }
@@ -138,19 +149,31 @@
   }
   async function pickRestore() {
     bkErr = "";
-    const [p] = await pickFilesOf([{ name: "Bản sao lưu BIZZTALK", extensions: ["zip"] }], false);
+    rsNeedPw = false;
+    rsPw = "";
+    const [p] = await pickFilesOf([{ name: "Bản sao lưu BIZZTALK", extensions: ["zip", "bizztalk"] }], false);
     if (!p) return;
+    rsPath = p;
+    await inspectRestore();
+  }
+  async function inspectRestore() {
+    bkErr = "";
     try {
-      rsInfo = await backupInspect(p);
-      rsPath = p;
+      rsInfo = await backupInspect(rsPath, rsPw || undefined);
+      rsNeedPw = false;
     } catch (e) {
-      bkErr = String(e);
+      const m = String(e);
+      if (m.includes(BACKUP_NEEDS_PASSWORD)) rsNeedPw = true;
+      else {
+        bkErr = m;
+        if (!rsNeedPw) rsPath = "";
+      }
     }
   }
   async function doRestore() {
     bkBusy = true;
     try {
-      await backupRestore(rsPath);
+      await backupRestore(rsPath, rsPw || undefined);
       location.reload();
     } catch (e) {
       bkErr = String(e);
@@ -505,6 +528,20 @@
           <input type="checkbox" bind:checked={bkIndex} />
         </label>
       {/if}
+      <label class="row toggle">
+        <span>
+          <span class="label">{$t("bk.lock")}</span>
+          <span class="sub">{$t("bk.lockDesc")}</span>
+        </span>
+        <input type="checkbox" bind:checked={bkLock} />
+      </label>
+      {#if bkLock}
+        <div class="bk-pw">
+          <input type="password" placeholder={$t("vault.pw")} bind:value={bkPw} autocomplete="new-password" aria-label={$t("vault.pw")} />
+          <input type="password" placeholder={$t("vault.pw2")} bind:value={bkPw2} autocomplete="new-password" aria-label={$t("vault.pw2")} />
+          <p class="sub">{$t("bk.lockWarn")}</p>
+        </div>
+      {/if}
       <div class="about-row">
         <button class="psave" onclick={() => doBackup(false)} disabled={bkBusy}>{bkBusy ? $t("bk.busy") : $t("bk.save")}</button>
         <button class="refresh big" onclick={() => doBackup(true)} disabled={bkBusy}>{$t("bk.saveTo")}</button>
@@ -514,13 +551,25 @@
         {@const d = bkDone}
         <p class="bk-ok">{$t("bk.done", { size: formatBytes(d.size) })} <button class="linkish" onclick={() => revealInFileManager(d.path)}>{$t("bk.show")}</button></p>
       {/if}
+      {#if rsNeedPw && !rsInfo}
+        <form class="bk-confirm" onsubmit={(e) => { e.preventDefault(); void inspectRestore(); }}>
+          <b>{$t("bk.needPw")}</b>
+          <div class="bk-pw">
+            <input type="password" placeholder={$t("vault.pw")} bind:value={rsPw} autocomplete="current-password" aria-label={$t("vault.pw")} />
+          </div>
+          <div class="about-row">
+            <button type="button" class="refresh big" onclick={() => { rsNeedPw = false; rsPath = ""; rsPw = ""; bkErr = ""; }}>{$t("bk.cancel")}</button>
+            <button type="submit" class="psave" disabled={!rsPw}>{$t("bk.openPw")}</button>
+          </div>
+        </form>
+      {/if}
       {#if rsInfo}
         <div class="bk-confirm" role="alertdialog" aria-label={$t("bk.confirmTitle")}>
           <b>{$t("bk.confirmTitle")}</b>
           <p>{$t("bk.confirmBody", { date: rsInfo.created.split("-").reverse().join("/"), v: rsInfo.version })}{rsInfo.with_index ? " " + $t("bk.confirmIndex") : ""}</p>
           <p class="sub">{$t("bk.confirmSafe")}</p>
           <div class="about-row">
-            <button class="refresh big" onclick={() => { rsInfo = null; rsPath = ""; }} disabled={bkBusy}>{$t("bk.cancel")}</button>
+            <button class="refresh big" onclick={() => { rsInfo = null; rsPath = ""; rsPw = ""; }} disabled={bkBusy}>{$t("bk.cancel")}</button>
             <button class="psave" onclick={doRestore} disabled={bkBusy}>{bkBusy ? $t("bk.busy") : $t("bk.confirmGo")}</button>
           </div>
         </div>
@@ -579,6 +628,9 @@
   .mode-opt .sub { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 2px; line-height: 1.45; }
   .bk-ok { margin: 10px 0 0; font-size: 13px; color: var(--ok, #34c759); }
   .bk-err { margin: 10px 0 0; font-size: 13px; color: var(--warn); }
+  .bk-pw { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  .bk-pw input { flex: 1 1 200px; height: 38px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font-size: 14px; }
+  .bk-pw .sub { flex-basis: 100%; margin: 0; font-size: 12.5px; color: var(--warn); line-height: 1.5; }
   .linkish { background: none; border: none; padding: 0; color: var(--accent); font-size: 13px; cursor: pointer; text-decoration: underline; }
   .bk-confirm { margin-top: 12px; padding: 14px 16px; border: 1px solid var(--warn); border-radius: 12px; background: var(--bg); font-size: 13.5px; color: var(--ink); }
   .bk-confirm p { margin: 6px 0; line-height: 1.5; }

@@ -23,15 +23,55 @@
       }
     ],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; font-src 'self' data:; connect-src ipc: http://ipc.localhost https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'",
       "assetProtocol": {
         "enable": true,
         "scope": {
           "allow": [
             "**"
-          ]
+          ],
+          "deny": [
+            "$HOME/.ssh/**",
+            "$HOME/.gnupg/**",
+            "$HOME/.aws/**",
+            "$HOME/.azure/**",
+            "$HOME/.kube/**",
+            "$HOME/.docker/**",
+            "$HOME/.config/gcloud/**",
+            "$HOME/.netrc",
+            "$HOME/.git-credentials",
+            "$HOME/Library/Keychains/**",
+            "$HOME/Library/Cookies/**",
+            "$HOME/Library/Application Support/Google/Chrome/**",
+            "$HOME/Library/Application Support/Firefox/**",
+            "$HOME/Library/Safari/**",
+            "$HOME/Library/Messages/**",
+            "$HOME/Library/Mail/**",
+            "$HOME/AppData/Roaming/Microsoft/Credentials/**",
+            "$HOME/AppData/Roaming/Microsoft/Protect/**",
+            "$HOME/AppData/Local/Microsoft/Credentials/**",
+            "$HOME/AppData/Local/Google/Chrome/User Data/**",
+            "$HOME/AppData/Roaming/Mozilla/Firefox/**",
+            "$APPCONFIG/**",
+            "$APPDATA/**",
+            "$APPLOCALDATA/**",
+            "**/*.kdbx",
+            "**/*.pem",
+            "**/*.key",
+            "**/*.p12",
+            "**/*.pfx",
+            "**/id_rsa",
+            "**/id_ed25519",
+            "**/*.bzv",
+            "$DOCUMENT/BIZZTALK Ket sat/**"
+          ],
+          "requireLiteralLeadingDot": true
         }
-      }
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ],
+      "freezePrototype": true
     }
   },
   "bundle": {

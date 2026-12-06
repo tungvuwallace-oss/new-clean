@@ -69,6 +69,82 @@ pub struct VaultStatus {
 struct Unlocked {
     dir: PathBuf,
     key: [u8; 32],
+    last_used: std::time::Instant,
+}
+
+impl Drop for Unlocked {
+    /// The key is wiped from memory whenever the vault locks or is replaced.
+    fn drop(&mut self) {
+        for b in self.key.iter_mut() {
+            // volatile so the compiler cannot skip the wipe
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+    }
+}
+
+/// Lock by itself after this long without use.
+pub const IDLE_LOCK: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Wrong passwords before the vault makes you wait (on top of Argon2id's cost).
+const FREE_TRIES: u32 = 5;
+
+struct Tries {
+    wrong: u32,
+    until: Option<std::time::Instant>,
+}
+
+fn tries() -> &'static Mutex<Tries> {
+    static T: OnceLock<Mutex<Tries>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(Tries { wrong: 0, until: None }))
+}
+
+/// Seconds to wait after `wrong` failed tries: 0 for the first five, then 30 s, 60 s, … up to 15 min.
+pub fn wait_after(wrong: u32) -> u64 {
+    if wrong < FREE_TRIES {
+        0
+    } else {
+        (30u64 << (wrong - FREE_TRIES).min(5)).min(900)
+    }
+}
+
+/// Common / guessable passwords (Vietnamese habits included), compared without accents, spaces, case.
+const COMMON: &[&str] = &[
+    "password", "matkhau", "matkhau123", "123456789", "1234567890", "12345678", "87654321", "abc12345", "abcd1234", "qwerty123",
+    "qwertyuiop", "asdfghjkl", "iloveyou", "anhyeuem", "emyeuanh", "yeuemnhieu", "admin123", "administrator", "welcome1", "letmein1",
+    "11223344", "12341234", "123123123", "66668888", "68686868", "88888888", "99999999", "00000000", "vietnam1", "vietnam123", "hanoi123",
+    "saigon123", "bizztalk", "bizztalk123", "ketsat123", "passw0rd", "p@ssw0rd", "1q2w3e4r", "zaq12wsx", "superman", "baby1234",
+];
+
+fn fold(s: &str) -> String {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    crate::store::strip_accents(&s).to_lowercase()
+}
+
+/// Why a password is too weak, or None when it is acceptable.
+pub fn weak_password(password: &str) -> Option<String> {
+    let n = password.chars().count();
+    if n < MIN_PASSWORD {
+        return Some(format!("Mật khẩu cần ít nhất {MIN_PASSWORD} ký tự"));
+    }
+    let f = fold(password);
+    let chars: Vec<char> = f.chars().collect();
+    if chars.iter().all(|c| *c == chars[0]) {
+        return Some("Mật khẩu toàn một ký tự lặp lại — rất dễ đoán".into());
+    }
+    let step = |d: i32| chars.windows(2).all(|w| w[1] as i32 - w[0] as i32 == d);
+    if step(1) || step(-1) {
+        return Some("Mật khẩu là dãy liên tiếp (1234…, abcd…) — rất dễ đoán".into());
+    }
+    if COMMON.iter().any(|c| f == *c || (f.len() <= c.len() + 2 && f.starts_with(c))) {
+        return Some("Mật khẩu này quá phổ biến — kẻ gian thử nó đầu tiên".into());
+    }
+    if chars.iter().all(|c| c.is_ascii_digit()) && (n == 10 || n == 11) && (f.starts_with('0') || f.starts_with("84")) {
+        return Some("Mật khẩu trông như số điện thoại — người quen dễ đoán ra".into());
+    }
+    if chars.iter().all(|c| c.is_ascii_digit()) && n < 10 {
+        return Some("Mật khẩu chỉ có số thì cần ít nhất 10 chữ số (dễ đoán ngày sinh, số điện thoại)".into());
+    }
+    None
 }
 
 fn slot() -> &'static Mutex<Option<Unlocked>> {
@@ -114,8 +190,8 @@ pub fn status(dir: &Path) -> VaultStatus {
 
 /// Create a new vault (fails if one exists). `m` KiB / `t` passes for Argon2id.
 pub fn create_with(dir: &Path, password: &str, m: u32, t: u32) -> Result<(), String> {
-    if password.chars().count() < MIN_PASSWORD {
-        return Err(format!("Mật khẩu cần ít nhất {MIN_PASSWORD} ký tự"));
+    if let Some(why) = weak_password(password) {
+        return Err(why);
     }
     if dir.join(VAULT_FILE).exists() {
         return Err("Thư mục này đã có két sắt".into());
@@ -130,7 +206,7 @@ pub fn create_with(dir: &Path, password: &str, m: u32, t: u32) -> Result<(), Str
     let h = VaultHeader { v: 1, kdf: "argon2id".into(), m, t, p: 1, salt: hex(&salt), check: hex(&[nonce.as_slice(), &ct].concat()) };
     let json = serde_json::to_string_pretty(&h).map_err(|e| e.to_string())?;
     fs::write(dir.join(VAULT_FILE), json).map_err(|e| e.to_string())?;
-    *slot().lock().unwrap() = Some(Unlocked { dir: dir.to_path_buf(), key });
+    *slot().lock().unwrap() = Some(Unlocked { dir: dir.to_path_buf(), key, last_used: std::time::Instant::now() });
     Ok(())
 }
 
@@ -139,28 +215,60 @@ pub fn create(dir: &Path, password: &str) -> Result<(), String> {
 }
 
 pub fn unlock(dir: &Path, password: &str) -> Result<(), String> {
+    {
+        let t = tries().lock().unwrap();
+        if let Some(until) = t.until {
+            let left = until.saturating_duration_since(std::time::Instant::now()).as_secs();
+            if left > 0 {
+                return Err(format!("Sai mật khẩu nhiều lần — hãy đợi {left} giây rồi thử lại"));
+            }
+        }
+    }
     let h = read_header(dir)?;
-    let key = derive(password, &unhex(&h.salt)?, h.m, h.t, h.p)?;
+    let mut key = derive(password, &unhex(&h.salt)?, h.m, h.t, h.p)?;
     let check = unhex(&h.check)?;
     if check.len() < 24 {
         return Err("Tệp két sắt bị hỏng".into());
     }
-    XChaCha20Poly1305::new((&key).into())
+    let ok = XChaCha20Poly1305::new((&key).into())
         .decrypt(XNonce::from_slice(&check[..24]), Payload { msg: &check[24..], aad: MAGIC })
-        .map_err(|_| "Sai mật khẩu".to_string())?;
-    *slot().lock().unwrap() = Some(Unlocked { dir: dir.to_path_buf(), key });
+        .is_ok();
+    let mut t = tries().lock().unwrap();
+    if !ok {
+        key.iter_mut().for_each(|b| *b = 0);
+        t.wrong += 1;
+        let wait = wait_after(t.wrong);
+        t.until = (wait > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs(wait));
+        return Err(if wait > 0 { format!("Sai mật khẩu — hãy đợi {wait} giây rồi thử lại") } else { "Sai mật khẩu".to_string() });
+    }
+    *t = Tries { wrong: 0, until: None };
+    *slot().lock().unwrap() = Some(Unlocked { dir: dir.to_path_buf(), key, last_used: std::time::Instant::now() });
     Ok(())
 }
 
 pub fn lock() {
-    if let Some(mut u) = slot().lock().unwrap().take() {
-        u.key.iter_mut().for_each(|b| *b = 0);
+    // Dropping `Unlocked` wipes the key.
+    drop(slot().lock().unwrap().take());
+}
+
+pub fn is_unlocked() -> bool {
+    slot().lock().unwrap().is_some()
+}
+
+/// Lock when unused for `max`. Returns true when it just locked.
+pub fn lock_if_idle(max: std::time::Duration) -> bool {
+    let mut g = slot().lock().unwrap();
+    if g.as_ref().is_some_and(|u| u.last_used.elapsed() >= max) {
+        drop(g.take());
+        return true;
     }
+    false
 }
 
 fn with_key<T>(f: impl FnOnce(&Path, &[u8; 32]) -> Result<T, String>) -> Result<T, String> {
-    let g = slot().lock().unwrap();
-    let u = g.as_ref().ok_or("Két sắt đang khoá")?;
+    let mut g = slot().lock().unwrap();
+    let u = g.as_mut().ok_or("Két sắt đang khoá")?;
+    u.last_used = std::time::Instant::now();
     f(&u.dir, &u.key)
 }
 
@@ -233,6 +341,114 @@ fn seal_file(dir: &Path, key: &[u8; 32], src: &Path) -> Result<String, String> {
 }
 
 /// Read an entry's metadata and stream its plaintext to `sink`.
+// ---- Password-locked single files (used for locked backups) ----------------
+// "BZP1" | m u32 | t u32 | salt[16] | stream nonce[19] | STREAM chunks.
+// The whole 47-byte header is the AAD of every chunk, so the KDF parameters
+// cannot be tampered with.
+
+const PW_MAGIC: &[u8; 4] = b"BZP1";
+const PW_HEADER: usize = 4 + 4 + 4 + 16 + 19;
+
+/// True when `path` starts like a password-locked BIZZTALK file.
+pub fn is_password_file(path: &Path) -> bool {
+    let mut m = [0u8; 4];
+    fs::File::open(path).and_then(|mut f| f.read_exact(&mut m)).is_ok() && &m == PW_MAGIC
+}
+
+/// Encrypt `src` into `dst` with a password (Argon2id `m` KiB / `t` passes).
+pub fn encrypt_file_with_password(src: &Path, dst: &Path, password: &str, m: u32, t: u32) -> Result<(), String> {
+    if let Some(why) = weak_password(password) {
+        return Err(why);
+    }
+    let salt: [u8; 16] = random()?;
+    let stream_nonce: [u8; 19] = random()?;
+    let mut key = derive(password, &salt, m, t, 1)?;
+    let mut header = Vec::with_capacity(PW_HEADER);
+    header.extend_from_slice(PW_MAGIC);
+    header.extend_from_slice(&m.to_le_bytes());
+    header.extend_from_slice(&t.to_le_bytes());
+    header.extend_from_slice(&salt);
+    header.extend_from_slice(&stream_nonce);
+    let tmp = temp_for(dst);
+    let r = (|| -> Result<(), String> {
+        let mut w = std::io::BufWriter::new(fs::File::create(&tmp).map_err(|e| e.to_string())?);
+        w.write_all(&header).map_err(|e| e.to_string())?;
+        let mut enc = EncryptorBE32::from_aead(XChaCha20Poly1305::new((&key).into()), stream_nonce.as_ref().into());
+        let mut input = fs::File::open(src).map_err(|e| e.to_string())?;
+        let mut cur = vec![0u8; CHUNK];
+        let mut n = read_full(&mut input, &mut cur).map_err(|e| e.to_string())?;
+        loop {
+            let mut next = vec![0u8; CHUNK];
+            let k = if n == CHUNK { read_full(&mut input, &mut next).map_err(|e| e.to_string())? } else { 0 };
+            if k == 0 {
+                let ct = enc.encrypt_last(Payload { msg: &cur[..n], aad: &header }).map_err(|_| "Lỗi mã hoá".to_string())?;
+                w.write_all(&ct).map_err(|e| e.to_string())?;
+                break;
+            }
+            let ct = enc.encrypt_next(Payload { msg: &cur[..n], aad: &header }).map_err(|_| "Lỗi mã hoá".to_string())?;
+            w.write_all(&ct).map_err(|e| e.to_string())?;
+            cur = next;
+            n = k;
+        }
+        w.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())
+    })();
+    key.iter_mut().for_each(|b| *b = 0);
+    match r {
+        Ok(()) => fs::rename(&tmp, dst).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
+/// Decrypt a password-locked file into `dst`. Wrong password / tampering → error, `dst` not left behind.
+pub fn decrypt_file_with_password(src: &Path, dst: &Path, password: &str) -> Result<(), String> {
+    let bad = || "Sai mật khẩu, hoặc file sao lưu bị hỏng".to_string();
+    let mut f = std::io::BufReader::new(fs::File::open(src).map_err(|e| e.to_string())?);
+    let mut header = [0u8; PW_HEADER];
+    f.read_exact(&mut header).map_err(|_| bad())?;
+    if &header[..4] != PW_MAGIC {
+        return Err(bad());
+    }
+    let m = u32::from_le_bytes(header[4..8].try_into().unwrap());
+    let t = u32::from_le_bytes(header[8..12].try_into().unwrap());
+    // Refuse absurd parameters (a crafted file must not make the app use GBs of RAM or hang).
+    if !(8..=1024 * 1024).contains(&m) || !(1..=10).contains(&t) {
+        return Err(bad());
+    }
+    let mut key = derive(password, &header[12..28], m, t, 1)?;
+    let mut dec = DecryptorBE32::from_aead(XChaCha20Poly1305::new((&key).into()), header[28..47].into());
+    key.iter_mut().for_each(|b| *b = 0);
+    let tmp = temp_for(dst);
+    let r = (|| -> Result<(), String> {
+        let mut w = std::io::BufWriter::new(fs::File::create(&tmp).map_err(|e| e.to_string())?);
+        let mut cur = vec![0u8; CHUNK + TAG];
+        let mut n = read_full(&mut f, &mut cur).map_err(|e| e.to_string())?;
+        loop {
+            let mut next = vec![0u8; CHUNK + TAG];
+            let k = if n == CHUNK + TAG { read_full(&mut f, &mut next).map_err(|e| e.to_string())? } else { 0 };
+            if k == 0 {
+                let pt = dec.decrypt_last(Payload { msg: &cur[..n], aad: &header }).map_err(|_| bad())?;
+                w.write_all(&pt).map_err(|e| e.to_string())?;
+                break;
+            }
+            let pt = dec.decrypt_next(Payload { msg: &cur[..n], aad: &header }).map_err(|_| bad())?;
+            w.write_all(&pt).map_err(|e| e.to_string())?;
+            cur = next;
+            n = k;
+        }
+        w.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())
+    })();
+    match r {
+        Ok(()) => fs::rename(&tmp, dst).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
+}
+
 fn open_entry(path: &Path, key: &[u8; 32], sink: Option<&mut dyn Write>) -> Result<EntryMeta, String> {
     let bad = || "File trong két bị hỏng hoặc sai khoá".to_string();
     let mut f = std::io::BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
@@ -530,6 +746,47 @@ mod tests {
     }
 
     #[test]
+    fn password_locked_file_round_trip() {
+        let d = tmpdir("pwf");
+        for size in [0usize, 10, CHUNK, CHUNK * 2 + 5] {
+            let src = d.join(format!("in{size}"));
+            let data: Vec<u8> = (0..size).map(|i| (i % 253) as u8).collect();
+            fs::write(&src, &data).unwrap();
+            let enc = d.join(format!("in{size}.bizztalk"));
+            encrypt_file_with_password(&src, &enc, "hoa-sen-tren-ho", 1024, 1).unwrap();
+            assert!(is_password_file(&enc) && !is_password_file(&src));
+            let out = d.join(format!("out{size}"));
+            assert!(decrypt_file_with_password(&enc, &out, "sai-mat-khau-roi").is_err());
+            assert!(!out.exists(), "nothing left behind on a wrong password");
+            decrypt_file_with_password(&enc, &out, "hoa-sen-tren-ho").unwrap();
+            assert_eq!(fs::read(&out).unwrap(), data);
+            // Tampering with the header (KDF parameters) or the contents is detected.
+            let mut b = fs::read(&enc).unwrap();
+            b[8] ^= 1;
+            fs::write(d.join("t1"), &b).unwrap();
+            assert!(decrypt_file_with_password(&d.join("t1"), &d.join("o1"), "hoa-sen-tren-ho").is_err());
+            let mut b = fs::read(&enc).unwrap();
+            let last = b.len() - 1;
+            b[last] ^= 1;
+            fs::write(d.join("t2"), &b).unwrap();
+            assert!(decrypt_file_with_password(&d.join("t2"), &d.join("o2"), "hoa-sen-tren-ho").is_err());
+        }
+        assert!(encrypt_file_with_password(&d.join("in10"), &d.join("x"), "12345678", 1024, 1).is_err(), "weak password refused");
+        fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn weak_passwords_are_refused() {
+        for p in ["1234567", "12345678", "aaaaaaaaa", "abcdefgh", "87654321", "Mật khẩu 123", "matkhau", "Anh yêu em", "iloveyou!", "0912345678", "84912345678", "123456789"] {
+            assert!(weak_password(p).is_some(), "{p}");
+        }
+        for p in ["mat-khau-dai", "Con mèo nhà tôi 2019", "hoa-sen-tren-ho", "8375019264"] {
+            assert!(weak_password(p).is_none(), "{p}: {:?}", weak_password(p));
+        }
+        assert_eq!((wait_after(4), wait_after(5), wait_after(6), wait_after(30)), (0, 30, 60, 900));
+    }
+
+    #[test]
     fn roundtrip_wrong_password_and_tamper() {
         let _g = SERIAL.lock().unwrap();
         let d = tmpdir("rt");
@@ -575,6 +832,10 @@ mod tests {
         assert!(!d.join("out2").read_dir().map(|mut r| r.next().is_some()).unwrap_or(false));
         // Path tricks in ids are refused.
         assert!(extract(&["../vault".into()], &outdir).is_err());
+        // Idle auto-lock: recent use keeps it open; past the limit it locks and wipes the key.
+        assert!(!lock_if_idle(IDLE_LOCK) && is_unlocked());
+        assert!(lock_if_idle(std::time::Duration::ZERO) && !is_unlocked());
+        assert!(list().is_err());
         lock();
         fs::remove_dir_all(&d).unwrap();
     }

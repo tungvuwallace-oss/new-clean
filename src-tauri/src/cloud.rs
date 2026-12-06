@@ -3,9 +3,12 @@
 //! Studio…). Off by default; the app asks for consent before EVERY request
 //! (done in the UI), and uses the same grounded prompts as the local model.
 //!
-//! The key is kept in a file only this user can read (0600 on macOS/Linux) in
-//! the app's config folder. It is never sent back to the web view: the UI only
-//! learns whether a key is saved and for which host.
+//! The key is kept in the operating system's own password store (macOS
+//! Keychain, Windows Credential Manager), encrypted with the user's login.
+//! Only when that store is unavailable does it fall back to a file only this
+//! user can read (0600) in the app's config folder; an older file-stored key
+//! is moved into the store on first use. It is never sent back to the web
+//! view: the UI only learns whether a key is saved and for which host.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -16,6 +19,71 @@ pub struct CloudConfig {
     pub base_url: String,
     pub model: String,
     pub key: String,
+    /// The key lives in the OS password store (the file's `key` is then empty).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_keychain: bool,
+}
+
+/// The OS password store: macOS Keychain / Windows Credential Manager.
+mod keychain {
+    #[cfg(all(any(target_os = "macos", windows), not(test)))]
+    mod imp {
+        const SERVICE: &str = "BIZZTALK";
+        const USER: &str = "cloud-api-key";
+        fn entry() -> Result<keyring::Entry, String> {
+            keyring::Entry::new(SERVICE, USER).map_err(|e| e.to_string())
+        }
+        pub fn set(key: &str) -> Result<(), String> {
+            entry()?.set_password(key).map_err(|e| e.to_string())
+        }
+        pub fn get() -> Result<String, String> {
+            entry()?.get_password().map_err(|e| e.to_string())
+        }
+        pub fn delete() {
+            if let Ok(e) = entry() {
+                let _ = e.delete_credential();
+            }
+        }
+    }
+
+    /// Other systems (and tests): no store — callers fall back to the private file.
+    #[cfg(all(not(any(target_os = "macos", windows)), not(test)))]
+    mod imp {
+        pub fn set(_: &str) -> Result<(), String> {
+            Err("không có kho mật khẩu".into())
+        }
+        pub fn get() -> Result<String, String> {
+            Err("không có kho mật khẩu".into())
+        }
+        pub fn delete() {}
+    }
+
+    /// Tests: an in-memory store that can be switched off.
+    #[cfg(test)]
+    pub mod imp {
+        use std::sync::Mutex;
+        pub static STORE: Mutex<(bool, Option<String>)> = Mutex::new((true, None));
+        pub fn set(key: &str) -> Result<(), String> {
+            let mut s = STORE.lock().unwrap();
+            if !s.0 {
+                return Err("off".into());
+            }
+            s.1 = Some(key.into());
+            Ok(())
+        }
+        pub fn get() -> Result<String, String> {
+            let s = STORE.lock().unwrap();
+            if !s.0 {
+                return Err("off".into());
+            }
+            s.1.clone().ok_or_else(|| "none".into())
+        }
+        pub fn delete() {
+            STORE.lock().unwrap().1 = None;
+        }
+    }
+
+    pub use imp::*;
 }
 
 /// What the UI may see.
@@ -60,9 +128,51 @@ pub fn check_url(url: &str) -> Result<String, String> {
     Ok(u)
 }
 
+/// Write the settings file (never the key when it is in the password store).
+fn write_file(config_dir: &Path, cfg: &CloudConfig) -> Result<(), String> {
+    std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
+    let p = config_path(config_dir);
+    let tmp = p.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    #[cfg(unix)]
+    {
+        // Created private from the first byte (no moment where others could read it).
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(serde_json::to_string(cfg).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(unix))]
+    std::fs::write(&tmp, serde_json::to_string(cfg).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+}
+
+/// Store `key` in the OS password store when possible; returns what goes in the file.
+fn place_key(base_url: String, model: String, key: String) -> CloudConfig {
+    if key.is_empty() {
+        keychain::delete();
+        return CloudConfig { base_url, model, key, in_keychain: false };
+    }
+    match keychain::set(&key) {
+        Ok(()) => CloudConfig { base_url, model, key: String::new(), in_keychain: true },
+        Err(_) => CloudConfig { base_url, model, key, in_keychain: false },
+    }
+}
+
 pub fn load(config_dir: &Path) -> Option<CloudConfig> {
     let raw = std::fs::read_to_string(config_path(config_dir)).ok()?;
-    serde_json::from_str(&raw).ok()
+    let mut cfg: CloudConfig = serde_json::from_str(&raw).ok()?;
+    if cfg.in_keychain {
+        cfg.key = keychain::get().unwrap_or_default();
+    } else if !cfg.key.is_empty() {
+        // Older versions kept the key in the file: move it into the password store.
+        let disk = place_key(cfg.base_url.clone(), cfg.model.clone(), cfg.key.clone());
+        if disk.in_keychain && write_file(config_dir, &disk).is_err() {
+            keychain::delete();
+        }
+    }
+    cfg.in_keychain = false;
+    Some(cfg)
 }
 
 pub fn public(cfg: Option<&CloudConfig>) -> CloudPublic {
@@ -94,22 +204,15 @@ pub fn save(config_dir: &Path, base_url: &str, model: &str, key: &str) -> Result
     } else {
         String::new()
     };
-    let cfg = CloudConfig { base_url, model: model.trim().to_string(), key };
-    std::fs::create_dir_all(config_dir).map_err(|e| e.to_string())?;
-    let p = config_path(config_dir);
-    let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string(&cfg).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
-    Ok(public(Some(&cfg)))
+    let model = model.trim().to_string();
+    let disk = place_key(base_url.clone(), model.clone(), key.clone());
+    write_file(config_dir, &disk)?;
+    Ok(public(Some(&CloudConfig { base_url, model, key, in_keychain: false })))
 }
 
 pub fn clear(config_dir: &Path) {
     let _ = std::fs::remove_file(config_path(config_dir));
+    keychain::delete();
 }
 
 /// One chat completion (OpenAI-compatible `/chat/completions`).
@@ -176,6 +279,25 @@ mod tests {
         }
         clear(&dir);
         assert!(!public(load(&dir).as_ref()).configured);
+
+        // The key goes to the OS password store, never into the file.
+        save(&dir, "https://api.openai.com/v1", "gpt-4o-mini", "sk-store-1").unwrap();
+        let raw = std::fs::read_to_string(config_path(&dir)).unwrap();
+        assert!(!raw.contains("sk-store") && raw.contains("in_keychain"), "{raw}");
+        assert_eq!(load(&dir).unwrap().key, "sk-store-1");
+        // An older file-stored key moves into the store on first read.
+        std::fs::write(config_path(&dir), r#"{"base_url":"https://api.openai.com/v1","model":"m","key":"sk-old-file"}"#).unwrap();
+        assert_eq!(load(&dir).unwrap().key, "sk-old-file");
+        assert!(!std::fs::read_to_string(config_path(&dir)).unwrap().contains("sk-old"), "migrated out of the file");
+        assert_eq!(load(&dir).unwrap().key, "sk-old-file");
+        clear(&dir);
+        assert!(keychain::get().is_err(), "clearing also empties the store");
+        // No password store available: falls back to the private file.
+        keychain::imp::STORE.lock().unwrap().0 = false;
+        save(&dir, "https://api.openai.com/v1", "m", "sk-fallback").unwrap();
+        assert_eq!(load(&dir).unwrap().key, "sk-fallback");
+        keychain::imp::STORE.lock().unwrap().0 = true;
+        clear(&dir);
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(host_of("https://user@generativelanguage.googleapis.com/v1beta/openai"), "generativelanguage.googleapis.com");
     }
@@ -200,7 +322,7 @@ mod tests {
             }
             seen
         });
-        let cfg = CloudConfig { base_url: base, model: "gpt-x".into(), key: "sk-1".into() };
+        let cfg = CloudConfig { base_url: base, model: "gpt-x".into(), key: "sk-1".into(), in_keychain: false };
         assert_eq!(complete(&cfg, "hỏi").unwrap(), "Giá thuê là 8.000.000 đồng/tháng.");
         assert!(complete(&cfg, "hỏi").unwrap_err().contains("API key"));
         let seen = h.join().unwrap();
