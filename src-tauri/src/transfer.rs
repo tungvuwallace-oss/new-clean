@@ -453,10 +453,14 @@ fn serve(
                             .bytes()
                             .map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
                             .collect();
-                        let cd = format!("Content-Disposition: attachment; filename=\"download\"; filename*=UTF-8''{enc}");
+                        // A calendar opens straight in the phone's Calendar ("Thêm tất cả"); anything
+                        // else is a plain download.
+                        let ics = name.to_ascii_lowercase().ends_with(".ics");
+                        let (disp, ctype) = if ics { ("inline", "text/calendar; charset=utf-8") } else { ("attachment", "application/octet-stream") };
+                        let cd = format!("Content-Disposition: {disp}; filename=\"download\"; filename*=UTF-8''{enc}");
                         let resp = tiny_http::Response::from_file(f)
                             .with_header(cd.parse::<tiny_http::Header>().unwrap())
-                            .with_header("Content-Type: application/octet-stream".parse::<tiny_http::Header>().unwrap());
+                            .with_header(format!("Content-Type: {ctype}").parse::<tiny_http::Header>().unwrap());
                         let _ = req.respond(secure(resp, None));
                         on_event(TransferEvent::Sent { name });
                     }
@@ -601,6 +605,8 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         let share = d.join("share.txt");
         fs::write(&share, b"from computer").unwrap();
+        let ics = d.join("Lich.ics");
+        fs::write(&ics, b"BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n").unwrap();
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let stop = Arc::new(AtomicBool::new(false));
@@ -609,7 +615,7 @@ mod tests {
         let dest = d.join("in");
         fs::create_dir_all(&dest).unwrap();
         let s2 = stop.clone();
-        let (dest2, share2) = (dest.clone(), vec![share.clone()]);
+        let (dest2, share2) = (dest.clone(), vec![share.clone(), ics.clone()]);
         let h = std::thread::spawn(move || serve(server, "tok123".into(), dest2, share2, s2, Arc::new(move |e| g2.lock().unwrap().push(e))));
         let http = |req: &str, body: &[u8]| -> String {
             let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -627,6 +633,10 @@ mod tests {
         assert_eq!(fs::read(dest.join("ảnh.jpg")).unwrap(), b"hello");
         let dl = http("GET /tok123/dl/0 HTTP/1.0\r\n\r\n", b"");
         assert!(dl.contains("from computer") && dl.contains("filename*=UTF-8''share.txt"));
+        assert!(dl.contains("Content-Type: application/octet-stream") && dl.contains("attachment;"));
+        // A calendar opens in the phone's Calendar app instead of downloading.
+        let cal = http("GET /tok123/dl/1 HTTP/1.0\r\n\r\n", b"");
+        assert!(cal.contains("Content-Type: text/calendar") && cal.contains("Content-Disposition: inline;"), "{cal}");
         assert!(http("GET /tok123/dl/5 HTTP/1.0\r\n\r\n", b"").starts_with("HTTP/1.0 404"));
         let redir = http("GET /tok123 HTTP/1.0\r\n\r\n", b"");
         assert!(redir.starts_with("HTTP/1.0 302") && redir.contains("Location: /tok123/"), "{redir}");

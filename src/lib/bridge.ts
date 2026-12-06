@@ -1586,3 +1586,10 @@ export const updateRestart = () => invoke<void>("update_restart");
 export async function onUpdateProgress(cb: (p: { done: number; total: number | null }) => void): Promise<UnlistenFn> {
   return await listen<{ done: number; total: number | null }>("update-progress", (e) => cb(e.payload));
 }
+
+/** Write the papers calendar (.ics); no `dest` = temporary copy to share with the phone. */
+export const papersIcs = (content: string, dest?: string) => tool<string>("papers_ics", { content, dest: dest ?? null }, () => "/tmp/Lich-giay-to-BIZZTALK.ics");
+export async function pickSavePath(defaultPath: string, filters: { name: string; extensions: string[] }[]): Promise<string | null> {
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  return (await save({ defaultPath, filters })) ?? null;
+}

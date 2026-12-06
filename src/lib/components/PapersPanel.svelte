@@ -2,10 +2,11 @@
   // "Giấy tờ & hạn": keep a list of papers that expire and get reminded in time.
   // Add from a file (the app reads the date — PDF or photo, on this computer) or
   // type it in. Only kind, label, date and the file path are kept — no ID numbers.
-  import { pickFilesOf, openFilePath, findSensitiveFiles, type SensitiveFile } from "../bridge";
+  import { pickFilesOf, openFilePath, findSensitiveFiles, papersIcs, pickSavePath, transferStart, transferStop, type SensitiveFile, type TransferInfo } from "../bridge";
+  import { track } from "../stores/telemetry";
   import { papers, notifyOn, initPapers, addPaper, updatePaper, removePaper, setNotify, readPaper } from "../stores/papers";
-  import { KIND_LABEL, KIND_ICON, RENEW_HINT, PAPER_NAME, fold, statusOf, leftText, viDate, parseUserDate, todayVN, type PaperKind, type Paper } from "../papers";
-  import { onMount } from "svelte";
+  import { KIND_LABEL, KIND_ICON, RENEW_HINT, PAPER_NAME, fold, statusOf, leftText, viDate, parseUserDate, todayVN, toIcs, type PaperKind, type Paper } from "../papers";
+  import { onMount, onDestroy } from "svelte";
 
   let { file }: { file?: string } = $props();
 
@@ -39,6 +40,44 @@
   );
 
   onMount(() => void initPapers());
+
+  // "Nhắc trên điện thoại": a calendar file the phone adds to its Calendar app.
+  const dated = $derived($papers.filter((p) => p.expires).length);
+  let phone = $state<TransferInfo | null>(null);
+  let phoneBusy = $state(false);
+  let phoneMsg = $state("");
+  async function toPhone(): Promise<void> {
+    phoneBusy = true;
+    phoneMsg = "";
+    try {
+      const path = await papersIcs(toIcs($papers));
+      phone = await transferStart([path]);
+      track("feature", { name: "paper_calendar", how: "qr", n: dated });
+    } catch (e) {
+      phoneMsg = `Chưa mở được: ${e}`;
+    } finally {
+      phoneBusy = false;
+    }
+  }
+  async function stopPhone(): Promise<void> {
+    phone = null;
+    await transferStop().catch(() => {});
+  }
+  async function saveIcs(): Promise<void> {
+    phoneMsg = "";
+    const dest = await pickSavePath("Lich-giay-to-BIZZTALK.ics", [{ name: "Lịch (.ics)", extensions: ["ics"] }]);
+    if (!dest) return;
+    try {
+      await papersIcs(toIcs($papers), dest);
+      phoneMsg = "Đã lưu file lịch. Gửi file này cho chính bạn (email, Zalo Cloud của tôi…) rồi mở trên điện thoại, hoặc nhập vào Google Lịch trên máy tính.";
+      track("feature", { name: "paper_calendar", how: "file", n: dated });
+    } catch (e) {
+      phoneMsg = `Chưa lưu được: ${e}`;
+    }
+  }
+  onDestroy(() => {
+    if (phone) void transferStop().catch(() => {});
+  });
   // Opened with a file (from Finder/Explorer "Mở bằng BIZZTALK" or the command box).
   let lastFile: string | undefined;
   $effect(() => {
@@ -228,6 +267,32 @@
   {/if}
 </section>
 
+{#if dated}
+  <section class="step">
+    <h3>📱 Nhắc trên điện thoại <span class="why">Đưa ngày hết hạn của {dated} giấy tờ vào ứng dụng Lịch của điện thoại — điện thoại tự nhắc lúc 9 giờ sáng, kể cả khi máy tính tắt.</span></h3>
+    {#if !phone}
+      <div class="acts">
+        <button class="big" onclick={toPhone} disabled={phoneBusy}>{phoneBusy ? "Đang chuẩn bị…" : "Quét mã bằng điện thoại"}</button>
+        <button class="ghost" onclick={saveIcs}>Lưu file lịch (.ics)…</button>
+      </div>
+    {:else}
+      <div class="phone">
+        <div class="qr" aria-label="Mã QR để mở trên điện thoại">{@html phone.qr_svg}</div>
+        <ol class="howto">
+          <li>Điện thoại và máy tính dùng <b>chung một Wi-Fi</b>.</li>
+          <li>Mở <b>Camera</b> (iPhone) hoặc <b>Zalo → Quét mã QR</b> rồi quét mã bên cạnh, bấm mở trang.</li>
+          <li>Bấm file <b>Lich-giay-to-BIZZTALK.ics</b>.</li>
+          <li><b>iPhone:</b> bấm <b>Thêm tất cả</b>. <b>Android:</b> chọn mở bằng <b>Lịch</b> (Samsung, Xiaomi…). Nếu điện thoại chỉ có Google Lịch: dùng nút “Lưu file lịch” rồi nhập ở calendar.google.com trên máy tính.</li>
+        </ol>
+      </div>
+      <p class="hint">Địa chỉ: {phone.url} · Chỉ dùng được trong Wi-Fi nhà bạn, tự tắt sau 15 phút.</p>
+      <button class="ghost" onclick={stopPhone}>Xong, tắt chia sẻ</button>
+    {/if}
+    {#if phoneMsg}<p class="hint">{phoneMsg}</p>{/if}
+    <p class="hint">Thêm giấy tờ mới hoặc đổi ngày thì làm lại bước này. Nếu trong Lịch hiện hai lần cùng một giấy tờ, xoá sự kiện cũ đi.</p>
+  </section>
+{/if}
+
 <section class="step">
   <h3>Tìm giấy tờ có hạn trên máy <span class="why">Dựa vào tên file (CCCD, hộ chiếu, bằng lái, bảo hiểm…). Chỉ tìm, không đụng vào file.</span></h3>
   <button class="ghost" onclick={scan} disabled={scanning}>{scanning ? "Đang tìm…" : "🔎 Tìm ngay"}</button>
@@ -288,6 +353,10 @@
   .badge.b-never { background: rgba(160, 160, 170, 0.16); color: var(--ink-soft); }
   .renew { margin: 8px 0 0; font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
   .row-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .phone { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+  .qr { width: 200px; height: 200px; background: #fff; border-radius: 14px; padding: 10px; flex-shrink: 0; }
+  .qr :global(svg) { width: 100%; height: 100%; display: block; }
+  .howto { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 15.5px; line-height: 1.5; flex: 1; min-width: 260px; }
   .files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
   .files li { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px solid var(--line); font-size: 15px; }
   .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { detectPaper, findDates, daysLeft, statusOf, leftText, dueReminders, parseUserDate, viDate, todayVN, reminderText, PAPER_NAME, fold } from "./papers.ts";
+import { detectPaper, findDates, daysLeft, statusOf, leftText, dueReminders, parseUserDate, viDate, todayVN, reminderText, PAPER_NAME, fold, toIcs, alarmTrigger } from "./papers.ts";
 
 // CCCD (front side, as OCR reads it).
 let d = detectPaper(`CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM Độc lập - Tự do - Hạnh phúc
@@ -79,4 +79,23 @@ assert.equal(parseUserDate("hôm qua"), null);
 assert.equal(viDate("2031-08-15"), "15/08/2031");
 assert.equal(todayVN(Date.UTC(2026, 11, 5, 18, 0)), "2026-12-06", "01:00 in Vietnam is already the next day");
 assert.ok(PAPER_NAME.test(fold("CCCD mặt trước.jpg")) && PAPER_NAME.test(fold("Bảo hiểm xe.pdf")) && !PAPER_NAME.test(fold("ảnh du lịch.jpg")));
+// Calendar file for the phone.
+assert.equal(alarmTrigger(0), "PT9H");
+assert.equal(alarmTrigger(1), "-PT15H");
+assert.equal(alarmTrigger(30), "-P29DT15H");
+assert.equal(alarmTrigger(180), "-P179DT15H");
+const ics = toIcs([
+  { id: "a1", kind: "insurance", label: "Bảo hiểm xe Vision, biển 29; số mới", expires: "2026-12-31", added: 1 },
+  { id: "b2", kind: "cccd", label: "CCCD của bố", expires: null, added: 1 },
+], Date.UTC(2026, 11, 6, 8, 0, 0));
+assert.ok(ics.startsWith("BEGIN:VCALENDAR\r\n") && ics.endsWith("END:VCALENDAR\r\n"));
+assert.equal((ics.match(/BEGIN:VEVENT/g) || []).length, 1, "papers without expiry are skipped");
+assert.ok(ics.includes("DTSTART;VALUE=DATE:20261231") && ics.includes("DTEND;VALUE=DATE:20270101"), "all-day, end crosses the year");
+assert.ok(ics.includes("DTSTAMP:20261206T080000Z"));
+assert.equal((ics.match(/BEGIN:VALARM/g) || []).length, 4, "30/7/1 days + the day itself");
+const unfolded = ics.replace(/\r\n /g, "");
+assert.ok(unfolded.includes("SUMMARY:🛡️ Bảo hiểm xe Vision\\, biển 29\\; số mới hết hạn"), "commas and semicolons escaped");
+assert.ok(unfolded.includes("hết hạn ngày 31/12/2026.\\n"), "dd/mm/yyyy + escaped newline");
+for (const line of ics.split("\r\n")) assert.ok(new TextEncoder().encode(line).length <= 75, `line too long: ${line}`);
+assert.ok(!/[^\r]\n/.test(ics), "CRLF only");
 console.log("papers ok");

@@ -1037,6 +1037,50 @@ mod zalo_tests {
     }
 }
 
+// ---- Giấy tờ & hạn: lịch cho điện thoại ------------------------------------
+
+/// Is this a calendar file the app made (and nothing else)?
+fn valid_ics(content: &str) -> bool {
+    content.len() <= 512 * 1024 && content.starts_with("BEGIN:VCALENDAR\r\n") && content.trim_end().ends_with("END:VCALENDAR")
+}
+
+/// Write the reminders calendar (.ics). `dest` = where the user chose to save it;
+/// none = a temporary copy to share with the phone over Wi-Fi.
+#[tauri::command(async)]
+fn papers_ics(content: String, dest: Option<String>, app: tauri::AppHandle) -> Result<String, String> {
+    if !valid_ics(&content) {
+        return Err("Lịch không hợp lệ".into());
+    }
+    let path = match dest {
+        Some(d) if !d.is_empty() => {
+            let p = PathBuf::from(d);
+            let ok = p.extension().map(|e| e.eq_ignore_ascii_case("ics")).unwrap_or(false);
+            if !ok {
+                return Err("Tên file phải kết thúc bằng .ics".into());
+            }
+            p
+        }
+        _ => {
+            let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            dir.join("Lich-giay-to-BIZZTALK.ics")
+        }
+    };
+    std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod ics_tests {
+    #[test]
+    fn only_calendars() {
+        assert!(super::valid_ics("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"));
+        assert!(!super::valid_ics("#!/bin/sh\nrm -rf ~\n"));
+        assert!(!super::valid_ics("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"));
+        assert!(!super::valid_ics(&format!("BEGIN:VCALENDAR\r\n{}END:VCALENDAR", "x".repeat(600_000))));
+    }
+}
+
 // ---- Chuyển file qua Wi-Fi (transfer.rs) ---------------------------------
 
 /// Start the local transfer server. Received files go to `dest` (default:
@@ -4224,6 +4268,7 @@ pub fn run() {
             has_sort_undo,
             build_flavor,
             update::update_supported,
+            papers_ics,
             update::update_check,
             update::update_install,
             update::update_restart,

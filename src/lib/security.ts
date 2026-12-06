@@ -12,7 +12,7 @@ export interface SecurityReport {
   transfer_running: boolean;
 }
 
-export type SecAction = "disk" | "vault" | "backup" | "update" | "transfer" | null;
+export type SecAction = "disk" | "vault" | "backup" | "update" | "transfer" | "papers" | null;
 
 export interface SecItem {
   level: "ok" | "warn" | "info";
@@ -22,7 +22,7 @@ export interface SecItem {
   actionLabel?: string;
 }
 
-export function securityItems(r: SecurityReport, os: "macos" | "windows" | "other", updateVersion: string | null = null): SecItem[] {
+export function securityItems(r: SecurityReport, os: "macos" | "windows" | "other", updateVersion: string | null = null, papers: { expired: number; soon: number } | null = null): SecItem[] {
   const out: SecItem[] = [];
   const diskName = os === "macos" ? "FileVault" : os === "windows" ? "Mã hoá thiết bị / BitLocker" : "mã hoá ổ đĩa";
   if (r.disk_encryption === "on") {
@@ -83,8 +83,14 @@ export function securityItems(r: SecurityReport, os: "macos" | "windows" | "othe
     out.push({ level: "info", title: "Đang mở chuyển file qua Wi-Fi", detail: "Tắt khi không dùng (tự tắt sau 15 phút). Không dùng trên Wi-Fi công cộng.", action: "transfer", actionLabel: "Xem" });
   }
 
+  if (papers && papers.expired > 0) {
+    out.push({ level: "warn", title: `${papers.expired} giấy tờ đã hết hạn`, detail: "Giấy tờ hết hạn có thể bị từ chối khi làm thủ tục, hoặc bị phạt (bảo hiểm xe, đăng kiểm).", action: "papers", actionLabel: "Xem giấy tờ" });
+  } else if (papers && papers.soon > 0) {
+    out.push({ level: "warn", title: `${papers.soon} giấy tờ sắp hết hạn`, detail: "Nên làm lại sớm để không bị gián đoạn.", action: "papers", actionLabel: "Xem giấy tờ" });
+  }
+
   if (updateVersion) {
-    out.push({ level: "warn", title: `Có bản mới ${updateVersion}`, detail: "Bản mới thường có sửa lỗi bảo mật — nên cập nhật.", action: "update", actionLabel: "Tải bản mới" });
+    out.push({ level: "warn", title: `Có bản mới ${updateVersion}`, detail: "Bản mới thường có sửa lỗi bảo mật — nên cập nhật.", action: "update", actionLabel: "Cập nhật" });
   }
 
   const rank = { warn: 0, info: 1, ok: 2 } as const;

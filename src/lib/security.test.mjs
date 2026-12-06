@@ -33,4 +33,12 @@ assert.equal(it.find((i) => /Chưa biết/.test(i.title)).action, null, "no sett
 
 assert.match(diskSettingsUrl("macos"), /^x-apple\.systempreferences:/);
 assert.match(diskSettingsUrl("windows"), /^ms-settings:/);
+{
+  const base = { disk_encryption: "on", api_key: "none", vault_exists: true, vault_unlocked: false, backup_days: 2, backup_locked: true, loose_sensitive: 0, transfer_running: false };
+  const exp = securityItems(base, "macos", null, { expired: 2, soon: 1 });
+  assert.ok(exp.some((i) => i.title === "2 giấy tờ đã hết hạn" && i.action === "papers"), "expired papers flagged");
+  const soon = securityItems(base, "macos", null, { expired: 0, soon: 1 });
+  assert.ok(soon.some((i) => i.title === "1 giấy tờ sắp hết hạn"));
+  assert.ok(!securityItems(base, "macos", null, { expired: 0, soon: 0 }).some((i) => i.action === "papers"));
+}
 console.log("security ok");

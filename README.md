@@ -1388,3 +1388,11 @@ npm run tauri icon src-tauri/icons/source.png
 > phiên bản từ tag vào cả 3 file, ký gói, tạo file `latest-*.json` (`tools/phat-hanh/`). Bản build chưa có khoá vẫn
 > dùng nút “Tải bản mới” như cũ. Cách tạo khoá và đặt Secrets: [CAP-NHAT.md](CAP-NHAT.md). Verify: 91 test Rust,
 > `test:update`, `test:phathanh`, kiểm tra Full + Windows, Playwright (tải thành công → khởi động lại; sai chữ ký → báo lỗi).
+
+> **Nhắc giấy tờ trên điện thoại + Kiểm tra bảo mật có giấy tờ.** Trong “Giấy tờ & hạn”: “Quét mã bằng điện thoại”
+> tạo file lịch `.ics` (mỗi giấy tờ một sự kiện cả ngày, nhắc 9:00 sáng theo các mốc của từng loại và đúng ngày hết
+> hạn) rồi chia sẻ qua Wi-Fi nhà bằng máy chủ chuyển file sẵn có. Máy chủ trả `.ics` dạng `text/calendar` để iPhone
+> hiện “Thêm tất cả”. Hoặc “Lưu file lịch (.ics)…” để gửi cho chính mình / nhập vào Google Lịch. File lịch chỉ có tên
+> gọi, ngày và cách gia hạn; phần lõi chỉ ghi file bắt đầu bằng `BEGIN:VCALENDAR`, đuôi `.ics`. Kiểm tra bảo mật
+> báo giấy tờ đã/sắp hết hạn, có nút mở thẳng danh sách. Verify: `test:papers` (escape, gấp dòng 75 byte, CRLF, hết
+> năm), đọc lại bằng thư viện `icalendar`, 92 test Rust (header `text/calendar` khi tải), Windows, Playwright.

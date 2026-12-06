@@ -22,6 +22,8 @@
   import { report as diagReport } from "../diag";
   import { copyPath } from "../bridge";
   import { RELEASES_REPO } from "../release";
+  import { papers, initPapers } from "../stores/papers";
+  import { statusOf, todayVN } from "../papers";
   import { updateState, autoUpdateCheck, checkNow, installNow, restartNow, setAutoUpdateCheck } from "../stores/update";
   import { securityItems, securityScore, diskSettingsUrl, type SecurityReport, type SecItem } from "../security";
   import { securityCheck, osPlatform, openSettingsUrl } from "../bridge";
@@ -231,7 +233,10 @@
       const p = await osPlatform();
       secOs = p === "macos" || p === "windows" ? p : "other";
       const [r, up] = await Promise.all([securityCheck(), RELEASES_REPO ? checkNow() : Promise.resolve(null)]);
-      secItems = securityItems(r as SecurityReport, secOs, up?.kind === "newer" ? up.version : null);
+      await initPapers();
+      const today = todayVN();
+      const st = $papers.map((p) => statusOf(p, today));
+      secItems = securityItems(r as SecurityReport, secOs, up?.kind === "newer" ? up.version : null, { expired: st.filter((x) => x === "expired").length, soon: st.filter((x) => x === "soon").length });
       const sc = securityScore(secItems);
       track("feature", { name: "security_check", ok: sc.ok, total: sc.total, disk: (r as SecurityReport).disk_encryption });
     } catch (e) {
@@ -243,6 +248,7 @@
     if (i.action === "disk" && secOs !== "other") await openSettingsUrl(diskSettingsUrl(secOs));
     else if (i.action === "vault") openTool("vault", "vault");
     else if (i.action === "transfer") openTool("transfer", "transfer");
+    else if (i.action === "papers") openTool("papers", "papers");
     else if (i.action === "update") {
       const u = $updateState;
       if (u.kind === "newer" && u.inApp) await installNow();

@@ -220,3 +220,74 @@ export const PAPER_NAME = /cccd|can ?cuoc|cmnd|ho ?chieu|passport|bang ?lai|gplx
 export function todayVN(now = Date.now()): string {
   return new Date(now + 7 * 3600_000).toISOString().slice(0, 10);
 }
+
+// ---- Lịch trên điện thoại (.ics) ----------------------------------------------
+// One all-day event on each expiry date, with alarms at 9:00 on the reminder days, so the
+// phone reminds even when the computer is off. Works with iPhone Calendar, Google Calendar,
+// Samsung Calendar, Outlook. Only the label and the date go in — no ID numbers.
+
+/** Escape TEXT per RFC 5545. */
+function icsText(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+}
+
+/** Fold lines at 75 octets (UTF-8), never splitting a character. */
+function icsFold(line: string): string {
+  const enc = new TextEncoder();
+  const out: string[] = [];
+  let cur = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const n = enc.encode(ch).length;
+    const limit = out.length ? 74 : 75; // continuation lines start with a space
+    if (bytes + n > limit) {
+      out.push(cur);
+      cur = "";
+      bytes = 0;
+    }
+    cur += ch;
+    bytes += n;
+  }
+  out.push(cur);
+  return out.join("\r\n ");
+}
+
+function addDay(iso: string): string {
+  return new Date(Date.parse(`${iso}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+}
+
+/** 9:00 on the day `days` before an all-day event: -(days×24h − 9h). */
+export function alarmTrigger(days: number): string {
+  if (days <= 0) return "PT9H";
+  const hours = days * 24 - 9;
+  const d = Math.floor(hours / 24);
+  const h = hours % 24;
+  return `-P${d ? `${d}D` : ""}${h ? `T${h}H` : ""}`.replace(/^-P$/, "-PT0H");
+}
+
+export function toIcs(list: Paper[], now = Date.now()): string {
+  const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BIZZTALK//Giay to va han//VI", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:Giấy tờ & hạn (BIZZTALK)", "X-WR-TIMEZONE:Asia/Ho_Chi_Minh"];
+  for (const p of list) {
+    if (!p.expires) continue;
+    const what = p.label || KIND_LABEL[p.kind];
+    const day = p.expires.replace(/-/g, "");
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${p.id}@bizztalk`,
+      `DTSTAMP:${stamp}`,
+      `DTSTART;VALUE=DATE:${day}`,
+      `DTEND;VALUE=DATE:${addDay(p.expires).replace(/-/g, "")}`,
+      `SUMMARY:${icsText(`${KIND_ICON[p.kind]} ${what} hết hạn`)}`,
+      `DESCRIPTION:${icsText(`${what} hết hạn ngày ${viDate(p.expires)}.\n${RENEW_HINT[p.kind]}`)}`,
+      "TRANSP:TRANSPARENT",
+    );
+    for (const d of [...REMIND_DAYS[p.kind], 0]) {
+      const when = d === 0 ? "hôm nay" : `còn ${d} ngày`;
+      lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `TRIGGER:${alarmTrigger(d)}`, `DESCRIPTION:${icsText(`${what}: ${when} là hết hạn`)}`, "END:VALARM");
+    }
+    lines.push("END:VEVENT");
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(icsFold).join("\r\n") + "\r\n";
+}
