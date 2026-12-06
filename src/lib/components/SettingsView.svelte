@@ -21,6 +21,9 @@
   import { report as diagReport } from "../diag";
   import { copyPath } from "../bridge";
   import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
+  import { securityItems, securityScore, diskSettingsUrl, type SecurityReport, type SecItem } from "../security";
+  import { securityCheck, osPlatform, openSettingsUrl } from "../bridge";
+  import { openTool } from "../stores/ui";
   import { onMount } from "svelte";
   import { t, locale, setLocale, type Locale } from "../i18n";
   import { cap } from "../stores/capability";
@@ -217,6 +220,35 @@
     checking = true;
     update = await checkForUpdate(appVersion || "0.0.0");
     checking = false;
+  }
+
+  // "Kiểm tra bảo mật".
+  let secBusy = $state(false);
+  let secItems = $state<SecItem[] | null>(null);
+  let secOs = $state<"macos" | "windows" | "other">("other");
+  const secScore = $derived(secItems ? securityScore(secItems) : null);
+  async function runSecurity() {
+    secBusy = true;
+    try {
+      const p = await osPlatform();
+      secOs = p === "macos" || p === "windows" ? p : "other";
+      const [r, up] = await Promise.all([securityCheck(), RELEASES_REPO ? checkForUpdate(appVersion || "0.0.0") : Promise.resolve(null)]);
+      if (up) update = up;
+      secItems = securityItems(r as SecurityReport, secOs, up?.kind === "newer" ? up.version : null);
+    } catch (e) {
+      secItems = [{ level: "info", title: "Chưa kiểm tra được", detail: String(e), action: null }];
+    }
+    secBusy = false;
+  }
+  async function secAct(i: SecItem) {
+    if (i.action === "disk" && secOs !== "other") await openSettingsUrl(diskSettingsUrl(secOs));
+    else if (i.action === "vault") openTool("vault", "vault");
+    else if (i.action === "transfer") openTool("transfer", "transfer");
+    else if (i.action === "update" && update?.kind === "newer") await openExternal(update.url);
+    else if (i.action === "backup") {
+      if (i.actionLabel?.includes("mật khẩu")) bkLock = true;
+      document.getElementById("bk-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   async function refresh() {
@@ -516,7 +548,26 @@
     </section>
     {/if}
 
-    <section class="block">
+    <section class="block sec">
+      <div class="block-head"><h2>Kiểm tra bảo mật</h2>{#if secScore}<span class="sec-score" class:good={secScore.ok === secScore.total}>{secScore.ok}/{secScore.total} mục an toàn</span>{/if}</div>
+      <p class="disclaimer">Xem nhanh giấy tờ của bạn đã được bảo vệ chưa: mã hoá ổ đĩa, giấy tờ nhạy cảm nằm lung tung, két sắt, sao lưu. Chỉ xem, không thay đổi gì trên máy.</p>
+      <div class="about-row">
+        <button class="psave" onclick={runSecurity} disabled={secBusy}>{secBusy ? "Đang kiểm tra…" : secItems ? "Kiểm tra lại" : "Kiểm tra ngay"}</button>
+      </div>
+      {#if secItems}
+        <ul class="sec-list">
+          {#each secItems as i (i.title)}
+            <li class={i.level}>
+              <span class="sec-ic" aria-hidden="true">{i.level === "ok" ? "✅" : i.level === "warn" ? "⚠️" : "ℹ️"}</span>
+              <span class="sec-body"><b>{i.title}</b><small>{i.detail}</small></span>
+              {#if i.action && i.actionLabel}<button class="refresh big" onclick={() => secAct(i)}>{i.actionLabel}</button>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+
+    <section class="block" id="bk-section">
       <div class="block-head"><h2>{$t("bk.title")}</h2></div>
       <p class="disclaimer">{$t("bk.desc")}</p>
       {#if $appMode === "full"}
@@ -640,6 +691,15 @@
   .size.on { border-color: var(--accent); background: var(--accent-tint); color: var(--ink); font-weight: 640; }
   .about-line { margin: 0 0 6px; font-size: 13.5px; color: var(--ink); }
   .refresh.big { height: 34px; padding: 0 16px; font-size: 13px; }
+  .sec-score { margin-left: auto; font-size: 13px; font-weight: 640; color: var(--warn); }
+  .sec-score.good { color: var(--ok, #34c759); }
+  .sec-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .sec-list li { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+  .sec-list li.warn { border-color: var(--warn); }
+  .sec-ic { font-size: 18px; }
+  .sec-body { flex: 1; min-width: 0; }
+  .sec-body b { display: block; font-size: 14px; color: var(--ink); font-weight: 620; }
+  .sec-body small { display: block; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; margin-top: 2px; }
   .about-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   .about-row .ok { color: var(--ok, #34c759); font-size: 13px; }
   .about-row .new { color: var(--accent); font-size: 13px; font-weight: 600; }

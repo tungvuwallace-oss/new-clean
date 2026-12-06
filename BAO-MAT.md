@@ -61,6 +61,8 @@ BIZZTALK không có máy chủ riêng, không có tài khoản, không thu thậ
 
 ## 3. Bạn nên làm thêm (rất khuyến nghị)
 
+Mở **Cài đặt → Kiểm tra bảo mật → Kiểm tra ngay**: app xem giúp ổ đĩa đã mã hoá chưa, có giấy tờ nhạy cảm nằm lung tung không, két sắt, lần sao lưu gần nhất, có bản mới không — mỗi mục có nút làm ngay. Chỉ xem, không thay đổi gì trên máy.
+
 1. **Bật mã hoá ổ đĩa:** Mac: *Cài đặt hệ thống → Quyền riêng tư & Bảo mật → FileVault → Bật*. Windows: *Cài đặt → Quyền riêng tư & bảo mật → Mã hoá thiết bị* (hoặc BitLocker). Chỉ mục tìm kiếm, tóm tắt tài liệu và lịch sử hỏi đáp nằm trong thư mục của app **không** mã hoá riêng; FileVault/BitLocker bảo vệ chúng khi mất máy.
 2. Đặt mật khẩu đăng nhập máy và tự khoá màn hình.
 3. Chỉ tải BIZZTALK từ trang Releases chính thức; đối chiếu `SHA256SUMS.txt` nếu cần.

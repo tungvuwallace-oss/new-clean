@@ -159,6 +159,20 @@ fn place_key(base_url: String, model: String, key: String) -> CloudConfig {
     }
 }
 
+/// Where the key is kept, without touching it: "keychain" | "file" | "none".
+pub fn key_location(config_dir: &Path) -> &'static str {
+    let Some(cfg) = std::fs::read_to_string(config_path(config_dir)).ok().and_then(|r| serde_json::from_str::<CloudConfig>(&r).ok()) else {
+        return "none";
+    };
+    if cfg.in_keychain {
+        "keychain"
+    } else if cfg.key.is_empty() {
+        "none"
+    } else {
+        "file"
+    }
+}
+
 pub fn load(config_dir: &Path) -> Option<CloudConfig> {
     let raw = std::fs::read_to_string(config_path(config_dir)).ok()?;
     let mut cfg: CloudConfig = serde_json::from_str(&raw).ok()?;

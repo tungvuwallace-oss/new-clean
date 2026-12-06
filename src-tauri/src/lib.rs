@@ -18,6 +18,7 @@ mod sensitive;
 mod invoice_text;
 mod openwith;
 mod backup;
+mod secure;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -3945,6 +3946,25 @@ fn app_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
     v
 }
 
+/// "Kiểm tra bảo mật" in Settings: read-only look at what protects the user's papers.
+#[tauri::command(async)]
+fn security_check(app: tauri::AppHandle) -> Result<secure::SecurityReport, String> {
+    let vdir = vault_dir(&app, None)?;
+    let vs = vault::status(&vdir);
+    let docs = app.path().document_dir().ok();
+    let backup = docs.as_deref().and_then(|d| secure::newest_backup(d, std::time::SystemTime::now()));
+    Ok(secure::SecurityReport {
+        disk_encryption: secure::disk_encryption(),
+        api_key: cloud::key_location(&cloud_dir(&app)?).into(),
+        vault_exists: vs.exists,
+        vault_unlocked: vs.unlocked,
+        backup_days: backup.map(|b| b.0),
+        backup_locked: backup.map(|b| b.1).unwrap_or(false),
+        loose_sensitive: find_sensitive_files(app.clone()).len(),
+        transfer_running: transfer::current().is_some(),
+    })
+}
+
 /// Save everything worth keeping into one .zip in `dest_dir` (default: Documents).
 #[tauri::command(async)]
 fn backup_create(dest_dir: Option<String>, with_index: bool, password: Option<String>, app: tauri::AppHandle, state: State<AppState>) -> Result<backup::BackupInfo, String> {
@@ -4285,6 +4305,7 @@ pub fn run() {
             always_ready_get,
             always_ready_set,
             backup_create,
+            security_check,
             backup_inspect,
             backup_restore
         ])

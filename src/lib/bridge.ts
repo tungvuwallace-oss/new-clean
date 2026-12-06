@@ -127,6 +127,17 @@ export async function openPrivacySettings(): Promise<void> {
   await openUrl(url);
 }
 
+/** Open one of the OS settings pages (FileVault, Device encryption…). */
+export async function openSettingsUrl(url: string): Promise<void> {
+  if (!/^(x-apple\.systempreferences:|ms-settings:)/.test(url)) return;
+  await openUrl(url);
+}
+
+/** "Kiểm tra bảo mật" — read-only look at disk encryption, vault, backups, loose ID papers. */
+export async function securityCheck(): Promise<import("./security").SecurityReport> {
+  return await invoke("security_check");
+}
+
 /** Open a web page in the user's browser. */
 export async function openExternal(url: string): Promise<void> {
   if (!/^https:\/\//.test(url)) return;

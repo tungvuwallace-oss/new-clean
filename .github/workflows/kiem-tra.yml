@@ -1,0 +1,33 @@
+name: Kiểm tra trên Mac và Windows
+# Chạy test trên máy Mac và Windows thật của GitHub (Keychain / Credential Manager,
+# chữ ký, đường dẫn Windows…). Chỉ chạy khi bấm "Run workflow" ở tab Actions,
+# để không tốn số phút miễn phí.
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Test giao diện (logic)
+        shell: bash
+        run: |
+          for t in models intent docread work study cite release openwith diag month security; do npm run -s test:$t; done
+      - run: npm run build
+      - name: Test lõi (Rust, bản Gọn nhẹ)
+        working-directory: src-tauri
+        run: cargo test --no-default-features --lib

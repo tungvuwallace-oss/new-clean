@@ -21,7 +21,8 @@
     "test:release": "node --experimental-strip-types src/lib/release.test.mjs",
     "test:openwith": "node --experimental-strip-types src/lib/openwith.test.mjs",
     "test:diag": "node --experimental-strip-types src/lib/diag.test.mjs",
-    "test:month": "node --experimental-strip-types src/lib/month.test.mjs"
+    "test:month": "node --experimental-strip-types src/lib/month.test.mjs",
+    "test:security": "node --experimental-strip-types src/lib/security.test.mjs"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",
