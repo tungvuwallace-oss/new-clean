@@ -1,4 +1,5 @@
 import { writable, get } from "svelte/store";
+import { load, type Store } from "@tauri-apps/plugin-store";
 import { visionRead } from "../bridge";
 import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit, type Change } from "../bridge";
 import { aiActive, aiModel, visionModel } from "./settings";
@@ -49,8 +50,60 @@ export const aiBusy = writable<boolean>(false);
 
 // Chat is per-session: each session keeps its own conversation so switching
 // sessions never shows another session's messages.
+// Saved to chats.json so a conversation is still there after the app restarts.
 const chatBySession = new Map<string, ChatMessage[]>();
+let mid = 0;
 let currentChatSession: string | null = null;
+let chatStore: Store | null = null;
+/** Keep the newest messages per conversation (older ones are dropped from the file). */
+export const MAX_SAVED_MESSAGES = 200;
+
+/** What is written to disk: finished messages only, without the big parent passages. */
+export function savable(list: ChatMessage[]): ChatMessage[] {
+  return list
+    .filter((m) => !m.loading && !m.text.startsWith("__"))
+    .slice(-MAX_SAVED_MESSAGES)
+    .map((m) => ({ ...m, progress: undefined, hits: m.hits.map((h) => ({ ...h, parent_text: "" })) }));
+}
+
+const chatsReady: Promise<void> = (async () => {
+  try {
+    chatStore = await load("chats.json", { autoSave: false });
+    const saved = (await chatStore.get<Record<string, ChatMessage[]>>("bySession")) ?? {};
+    for (const [k, v] of Object.entries(saved)) if (!chatBySession.has(k)) chatBySession.set(k, v);
+    mid = Math.max(mid, ...Object.values(saved).flat().map((m) => m.id));
+    // The visible conversation may have been opened before the file finished loading.
+    if (currentChatSession && get(messages).length === 0) messages.set(chatBySession.get(currentChatSession) ?? []);
+  } catch {
+    chatStore = null; // dev / no store: memory only
+  }
+})();
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleSave(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => void saveChats(), 800);
+}
+async function saveChats(): Promise<void> {
+  await chatsReady;
+  if (!chatStore) return;
+  if (currentChatSession !== null) chatBySession.set(currentChatSession, get(messages));
+  const out: Record<string, ChatMessage[]> = {};
+  for (const [k, v] of chatBySession) {
+    const keep = savable(v);
+    if (keep.length) out[k] = keep;
+  }
+  try {
+    await chatStore.set("bySession", out);
+    await chatStore.save();
+  } catch {
+    /* ignore */
+  }
+}
+// Save after every finished change (not while an answer is still being written).
+messages.subscribe((list) => {
+  if (currentChatSession !== null && !list.some((m) => m.loading)) scheduleSave();
+});
 
 /** Switch the visible chat to a session's own history (saving the previous one).
  *  Called when the active session changes. */
@@ -62,6 +115,16 @@ export function loadSessionChat(sessionId: string): void {
   messages.set(chatBySession.get(sessionId) ?? []);
 }
 
+/** A deleted conversation also loses its saved messages. */
+export function forgetSessionChat(sessionId: string): void {
+  chatBySession.delete(sessionId);
+  if (currentChatSession === sessionId) {
+    currentChatSession = null;
+    messages.set([]);
+  }
+  void saveChats();
+}
+
 /** Where the preview pane should jump when a source is clicked. */
 export const searchTarget = writable<{
   path: string;
@@ -70,7 +133,6 @@ export const searchTarget = writable<{
   page: number | null;
 } | null>(null);
 
-let mid = 0;
 
 function errMsg(e: unknown): string {
   if (e && typeof e === "object" && "message" in e)

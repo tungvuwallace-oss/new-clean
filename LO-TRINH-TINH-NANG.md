@@ -51,4 +51,4 @@ code lo cấu trúc, AI lo ngôn ngữ. Ba nhóm người dùng: sinh viên, vă
 - **Kiểm tra bản mới** trong Cài đặt → Giới thiệu; workflow phát hành tự build 6 file cài.
 - **Cỡ chữ** Vừa / Lớn / Rất lớn cho cả app (phím Ctrl/⌘ + − 0), nhớ giữa các lần mở.
 - **Sao lưu & khôi phục** một file .zip (cuộc hỏi đáp, ghi chú, quy tắc, thẻ học, cài đặt; tuỳ chọn kèm dữ liệu đã đọc). Không bao giờ kèm API key. Trước khi khôi phục, dữ liệu hiện tại tự được lưu vào "Sao luu tu dong".
-- **Ghi chú được lưu lại** (trước đây tắt app là mất).
+- **Ghi chú và lịch sử hỏi đáp được lưu lại** (trước đây tắt app là mất; giữ 200 tin gần nhất mỗi cuộc, xoá cuộc thì xoá luôn lịch sử).

@@ -24,7 +24,7 @@
     type MachineSource,
   } from "../bridge";
   import { summarizeDocuments } from "../stores/summaries";
-  import { isOverviewQuestion, aiBusy } from "../stores/chat";
+  import { isOverviewQuestion, aiBusy, forgetSessionChat } from "../stores/chat";
   import { homeTurns, homeInput, lastEvidence, type Turn, type ClarifyOption } from "../stores/homechat";
 
   // --- Conversation router (heuristic, light for 8GB) -------------------------
@@ -304,7 +304,10 @@
   function startRename(id: string, name: string) { editingId = id; editName = name; }
   function saveRename() { if (editingId) renameSession(editingId, editName); editingId = null; }
   function onDelete(id: string, name: string) {
-    if (confirm(tr("home.deleteConfirm", { name }))) void deleteSession(id);
+    if (confirm(tr("home.deleteConfirm", { name }))) {
+      forgetSessionChat(id);
+      void deleteSession(id);
+    }
   }
   function meta(s: WorkSession): string {
     const state = { folders: s.folders, looseFiles: s.looseFiles };
