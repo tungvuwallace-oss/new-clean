@@ -138,6 +138,19 @@ export async function securityCheck(): Promise<import("./security").SecurityRepo
   return await invoke("security_check");
 }
 
+/** Is a statistics address built into this copy? (false → nothing is ever sent) */
+export async function telemetryEndpoint(): Promise<boolean> {
+  try {
+    return await invoke<boolean>("telemetry_endpoint");
+  } catch {
+    return false;
+  }
+}
+/** Send one agreed batch ("events") or one piece of feedback the user wrote ("feedback"). */
+export async function telemetrySend(body: string, kind: "events" | "feedback"): Promise<void> {
+  await invoke("telemetry_send", { body, kind });
+}
+
 /** Open a web page in the user's browser. */
 export async function openExternal(url: string): Promise<void> {
   if (!/^https:\/\//.test(url)) return;

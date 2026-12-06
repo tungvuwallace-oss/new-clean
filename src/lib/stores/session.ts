@@ -1,4 +1,6 @@
 import { writable, derived, get } from "svelte/store";
+import { track } from "./telemetry";
+import { fileMix } from "../telemetry-core";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { tr } from "../i18n";
 import {
@@ -441,6 +443,7 @@ const CONFIRM_THRESHOLD = 15;
 /** Add a mix of dropped/picked paths (folders scanned, files added), then index. */
 export async function addDroppedPaths(paths: string[]): Promise<void> {
   if (!paths.length) return;
+  for (const m of fileMix(paths.map((path) => ({ path })))) track("file_mix", { ...m, where: "ask" });
   let entries: { path: string; name: string; is_dir: boolean; kind: string | null; size: number }[] = [];
   try {
     entries = await describeDropped(paths);

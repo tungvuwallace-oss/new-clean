@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
+  import { countBucket } from "../telemetry-core";
   // Quick file search (Spotlight-style): ⌘⇧Space / Ctrl+Shift+Space from
   // anywhere, ⌘K / Ctrl+K inside the app, or "tìm file …" in the command box.
   // Name-only, accent-insensitive, results as you type. Enter opens,
@@ -66,6 +68,7 @@
   }
 
   async function openHit(h: FileHit, reveal = false) {
+    track("search", { kind: "quick", results: countBucket(hits.length), opened: true, reveal });
     try {
       if (reveal) await revealInFileManager(h.path);
       else await openFilePath(h.path);

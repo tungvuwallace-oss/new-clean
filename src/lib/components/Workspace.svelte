@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track, level as tLevel } from "../stores/telemetry";
   import { tick, onMount } from "svelte";
   import { get } from "svelte/store";
   import { selectedPath, previewFile, activeSessionId, sessionDocuments, session, totalFiles, activeSessionKind, setSessionKind } from "../stores/session";
@@ -144,6 +145,13 @@
       })
       .catch(() => {});
   });
+
+  // 👍/👎 on AI answers (only with "Chi tiết" statistics): which kind of answer helps.
+  let voted = $state<Record<number, boolean>>({});
+  function vote(m: { id: number; cloud?: string; doc?: unknown; hits: unknown[] }, good: boolean) {
+    voted[m.id] = true;
+    track("ai_feedback", { good, mode: m.cloud ? "cloud" : "local", kind: m.doc ? "draft" : "answer", sources: m.hits.length });
+  }
 </script>
 
 <section class="chat">
@@ -295,6 +303,17 @@
                   <div class="src-head">{$t("ws.sources")}</div>
                   {@render sourceList(m.hits, 4)}
                 {/if}
+                {#if $tLevel === "detailed"}
+                  <div class="fb" aria-label="Câu trả lời này có giúp được bạn không?">
+                    {#if voted[m.id]}
+                      <span class="fb-thanks">Cảm ơn bạn đã đánh giá!</span>
+                    {:else}
+                      <span>Câu trả lời có đúng ý không?</span>
+                      <button onclick={() => vote(m, true)} aria-label="Đúng ý">👍</button>
+                      <button onclick={() => vote(m, false)} aria-label="Chưa đúng ý">👎</button>
+                    {/if}
+                  </div>
+                {/if}
               {:else if m.ai && weakAnswer(m.text, m)}
                 <!-- AI judged there is no answer in the sources: honor that -->
                 <p class="answer plain">{$t("ws.noAnswer")}</p>
@@ -400,6 +419,10 @@
 <ConsentDialog />
 
 <style>
+  .fb { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--ink-faint); }
+  .fb button { border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 2px 8px; font-size: 14px; cursor: pointer; }
+  .fb button:hover { border-color: var(--accent); }
+  .fb-thanks { color: var(--accent); }
   .chat {
     display: flex;
     flex-direction: column;

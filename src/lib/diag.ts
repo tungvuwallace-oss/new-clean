@@ -24,6 +24,12 @@ function hhmm(d = new Date()): string {
   return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+const listeners: ((text: string) => void)[] = [];
+/** Someone else wants to know about new errors (opt-in statistics count them). */
+export function onRecord(cb: (text: string) => void): void {
+  listeners.push(cb);
+}
+
 export function record(text: string): void {
   const t = scrub(text).slice(0, 400);
   if (!t.trim()) return;
@@ -31,6 +37,7 @@ export function record(text: string): void {
   if (last && last.text === t) return; // same error repeating
   log.push({ at: hhmm(), text: t });
   if (log.length > MAX) log.shift();
+  for (const l of listeners) l(t);
 }
 
 export function entries(): DiagEntry[] {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   import {
     ollama,
     aiEnabled,
@@ -92,6 +93,7 @@
   import PermissionBanner from "./PermissionBanner.svelte";
   import OllamaSetup from "./OllamaSetup.svelte";
   import AiExtras from "./AiExtras.svelte";
+  import TelemetrySettings from "./TelemetrySettings.svelte";
 
   let refreshing = $state(false);
   let ocrLabel = $state("Tesseract OCR (vie+eng)");
@@ -144,6 +146,7 @@
     bkBusy = true;
     try {
       bkDone = await backupCreate(bkIndex, dir ?? undefined, bkLock ? bkPw : undefined);
+      track("feature", { name: "backup", index: bkIndex, locked: bkLock });
       bkPw = bkPw2 = "";
     } catch (e) {
       bkErr = String(e);
@@ -177,6 +180,7 @@
     bkBusy = true;
     try {
       await backupRestore(rsPath, rsPw || undefined);
+      track("feature", { name: "restore" });
       location.reload();
     } catch (e) {
       bkErr = String(e);
@@ -235,6 +239,8 @@
       const [r, up] = await Promise.all([securityCheck(), RELEASES_REPO ? checkForUpdate(appVersion || "0.0.0") : Promise.resolve(null)]);
       if (up) update = up;
       secItems = securityItems(r as SecurityReport, secOs, up?.kind === "newer" ? up.version : null);
+      const sc = securityScore(secItems);
+      track("feature", { name: "security_check", ok: sc.ok, total: sc.total, disk: (r as SecurityReport).disk_encryption });
     } catch (e) {
       secItems = [{ level: "info", title: "Chưa kiểm tra được", detail: String(e), action: null }];
     }
@@ -566,6 +572,8 @@
         </ul>
       {/if}
     </section>
+
+    <TelemetrySettings />
 
     <section class="block" id="bk-section">
       <div class="block-head"><h2>{$t("bk.title")}</h2></div>

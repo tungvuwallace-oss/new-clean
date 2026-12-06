@@ -11,9 +11,11 @@ BIZZTALK làm việc với giấy tờ quan trọng (CCCD, sao kê, hợp đồn
 | Chế độ nâng cao (API key riêng của bạn) | **Có, chỉ khi bạn bật**, và app **hỏi lại trước MỖI lần gửi**, cho xem trước sẽ gửi gì. |
 | Chuyển file điện thoại ↔ máy tính | Chỉ trong Wi-Fi nhà bạn, không qua Internet. |
 | Kiểm tra bản mới | Chỉ hỏi GitHub "bản mới nhất là số mấy", không gửi gì về bạn. |
+| Thống kê ẩn danh "Giúp cải thiện BIZZTALK" | **Tắt sẵn.** Chỉ gửi khi bạn đồng ý; chỉ gồm số đếm và mã tính năng, **không bao giờ** có tên file, nội dung, câu hỏi hay thông tin cá nhân. Xem / xoá / tắt trong Cài đặt. |
+| Góp ý | Chỉ khi bạn tự viết và bấm Gửi. |
 | Tải mô hình AI / Ollama lần đầu | Tải từ ollama.com, huggingface.co qua HTTPS. |
 
-BIZZTALK không có máy chủ riêng, không có tài khoản, không thu thập thống kê.
+BIZZTALK không có tài khoản, không có quảng cáo, không bán dữ liệu. Thống kê sử dụng chỉ thu khi bạn đồng ý — chi tiết từng loại dữ liệu và cách kiểm soát ở `THU-THAP-DU-LIEU.md`.
 
 ## 2. Những gì app đã làm để bảo vệ bạn
 

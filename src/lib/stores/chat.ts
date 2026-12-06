@@ -1,4 +1,6 @@
 import { writable, get } from "svelte/store";
+import { track } from "./telemetry";
+import { countBucket, msBucket } from "../telemetry-core";
 import { load, type Store } from "@tauri-apps/plugin-store";
 import { visionRead } from "../bridge";
 import { search, ollamaAnswer, ollamaRewrite, compareFiles, summarySearch, queryFacts, extractText, ollamaSummarize, ollamaSummarizeRequest, ocrStatus, type SearchHit, type FactHit, type Change } from "../bridge";
@@ -314,10 +316,15 @@ export async function sendMessage(q: string): Promise<void> {
   const query = q.trim();
   if (!query) return;
   aiBusy.set(true);
+  const t0 = Date.now();
   try {
     await sendMessageInner(query);
   } finally {
     aiBusy.set(false);
+    // Opt-in statistics: how asking went — never the question or the answer.
+    const last = get(messages).at(-1);
+    track("ask", { mode: last?.cloud ? "cloud" : last?.ai ? "local_ai" : "search", ok: !last?.error, sources: countBucket(last?.hits.length ?? 0) });
+    track("timing", { what: "ask", ms: msBucket(Date.now() - t0) });
   }
 }
 

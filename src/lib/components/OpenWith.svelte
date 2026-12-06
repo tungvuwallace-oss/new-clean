@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   // "Mở bằng BIZZTALK": files opened from Finder / File Explorer land here with
   // one big button per thing BIZZTALK can do with them.
   import { onMount } from "svelte";
@@ -29,6 +30,7 @@
   async function run(a: OpenAction) {
     const picked = [...files];
     close();
+    track("feature", { name: "open_with", action: a.kind === "tool" ? a.tool : a.kind, n: picked.length });
     if (a.kind === "ask") {
       await createSession(picked.length === 1 ? name(picked[0]) : `${picked.length} file đã mở`);
       await addDroppedPaths(picked);

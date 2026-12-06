@@ -21,6 +21,7 @@
   import ToolsView from "./lib/components/ToolsView.svelte";
   import HomeView from "./lib/components/HomeView.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
+  import TelemetryCard from "./lib/components/TelemetryCard.svelte";
   import QuickSearch from "./lib/components/QuickSearch.svelte";
   import { showOnboarding } from "./lib/stores/onboarding";
   import { isOnboarded } from "./lib/bridge";
@@ -40,6 +41,8 @@
     void import("./lib/stores/activity").then((m) => m.startRuleRunner());
     void initSettings().then(() => {
       void import("./lib/stores/settings").then((m) => m.applySearchShortcut());
+      // Opt-in statistics (off until the user agrees on the card / in Settings).
+      void import("./lib/instrument").then((m) => m.startInstrument());
       const mode = get(appMode);
       if (mode === "lite") {
         section.set("home");
@@ -53,6 +56,7 @@
 <svelte:window onkeydown={(e) => textSizeKey(e)} />
 
 <QuickSearch />
+<TelemetryCard />
 <div class="shell">
   {#if $section === "notebooks" && $route === "session"}<Toolbar />{/if}
   <div class="body">

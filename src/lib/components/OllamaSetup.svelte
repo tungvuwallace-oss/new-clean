@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   import { onMount } from "svelte";
   import { get } from "svelte/store";
   import { openUrl } from "@tauri-apps/plugin-opener";
@@ -38,6 +39,7 @@
 
   type Stage = "checking" | "not-installed" | "installed-not-running" | "no-model" | "ready";
   let stage = $state<Stage>("checking");
+  $effect(() => track("funnel", { flow: "ollama", step: stage }));
   let checking = $state(false);
   let progress = $state<PullProgress | null>(null);
   let pullError = $state<string | null>(null);

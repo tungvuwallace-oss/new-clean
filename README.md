@@ -464,7 +464,7 @@ File ra nằm ở `src-tauri/target/release/bundle/`.
 
 ## Bảo mật
 
-Xem [BAO-MAT.md](BAO-MAT.md): dữ liệu đi đâu, két sắt, API key trong Keychain/Credential Manager, chuyển file an toàn, sao lưu có mật khẩu, và những gì người dùng nên bật thêm (FileVault/BitLocker).
+Xem [BAO-MAT.md](BAO-MAT.md): dữ liệu đi đâu, két sắt, API key trong Keychain/Credential Manager, chuyển file an toàn, sao lưu có mật khẩu, và những gì người dùng nên bật thêm (FileVault/BitLocker). Thống kê sử dụng tự nguyện, ẩn danh và cách dựng máy nhận miễn phí bằng Google Sheets: [THU-THAP-DU-LIEU.md](THU-THAP-DU-LIEU.md).
 
 ## Phát hành bản mới cho người dùng (miễn phí)
 

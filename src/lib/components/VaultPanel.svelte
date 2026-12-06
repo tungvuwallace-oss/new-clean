@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   // Private vault: create / unlock with a password, put files in (originals go
   // to the Trash only after the encrypted copy was verified), take files out,
   // find sensitive files lying around. Locks itself when you leave this screen.
@@ -105,6 +106,7 @@
     if (!paths.length) return;
     await act(async () => {
       const r = await vaultAdd(paths, trashOriginals);
+      track("feature", { name: "vault_add", n: r.verified.length, trash: trashOriginals });
       entries = await vaultList();
       msg = tr(trashOriginals ? "vault.addedMoved" : "vault.added", { n: r.verified.length });
       if (r.skipped.length) err = r.skipped.map((s) => `${s.path.split(/[\\/]/).pop()}: ${s.reason}`).join("\n");

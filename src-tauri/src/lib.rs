@@ -19,6 +19,7 @@ mod invoice_text;
 mod openwith;
 mod backup;
 mod secure;
+mod telemetry;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -3946,6 +3947,19 @@ fn app_dirs(app: &tauri::AppHandle) -> Vec<PathBuf> {
     v
 }
 
+/// Is a statistics address built into this copy of the app? (None → nothing is ever sent.)
+#[tauri::command]
+fn telemetry_endpoint() -> bool {
+    telemetry::endpoint().is_some()
+}
+
+/// Send one batch the user agreed to (statistics) or one piece of feedback they wrote.
+#[tauri::command(async)]
+fn telemetry_send(body: String, kind: String) -> Result<(), String> {
+    let url = telemetry::endpoint().ok_or("Bản này không có địa chỉ nhận dữ liệu")?;
+    telemetry::send(url, &body, &kind)
+}
+
 /// "Kiểm tra bảo mật" in Settings: read-only look at what protects the user's papers.
 #[tauri::command(async)]
 fn security_check(app: tauri::AppHandle) -> Result<secure::SecurityReport, String> {
@@ -4306,6 +4320,8 @@ pub fn run() {
             always_ready_set,
             backup_create,
             security_check,
+            telemetry_endpoint,
+            telemetry_send,
             backup_inspect,
             backup_restore
         ])

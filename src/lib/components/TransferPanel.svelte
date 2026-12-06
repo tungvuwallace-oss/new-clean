@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   // Phone ↔ computer over local Wi-Fi: big QR, three plain steps, live list.
   import { onMount, onDestroy } from "svelte";
   import {
@@ -69,6 +70,7 @@
     note = "";
     try {
       info = await transferStart(share, dest ?? undefined);
+      track("feature", { name: "transfer_start", share: share.length });
       pick = 0;
       helpOpen = false;
     } catch (e) {

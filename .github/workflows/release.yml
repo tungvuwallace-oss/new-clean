@@ -22,6 +22,9 @@ jobs:
     env:
       # Lets the app's "Kiểm tra bản mới" button look at this repository's releases.
       VITE_RELEASES_REPO: ${{ github.repository }}
+      # Địa chỉ nhận thống kê ẩn danh (chỉ gửi khi người dùng đồng ý). Đặt ở
+      # Settings → Secrets and variables → Actions → Variables. Để trống = bản này không gửi gì.
+      BIZZTALK_TELEMETRY_URL: ${{ vars.BIZZTALK_TELEMETRY_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

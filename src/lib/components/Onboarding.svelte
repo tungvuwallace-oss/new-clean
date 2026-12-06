@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { track } from "../stores/telemetry";
   import { t } from "../i18n";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import {
@@ -34,6 +35,7 @@
 
   // 1 welcome · 2 profile + folders · 3 tools (Ollama+OCR) · 4 preparing
   let step = $state(1);
+  $effect(() => track("funnel", { flow: "onboarding", step }));
   let profile = $state<UserProfile>({ display_name: "", occupation: "", purpose: "", language: "", answer_style: "" });
 
   // Folder setup (combined with profile on step 2)
@@ -133,6 +135,12 @@
   // Ollama auto-install (macOS)
   let cfgInstall = $state<"none" | "installing" | "done" | "declined" | "error">("none");
   let cfgInstProg = $state<InstallProgress | null>(null);
+  let lastInstStage = "";
+  $effect(() => {
+    const st = cfgInstProg?.stage ?? "";
+    if (st && st !== lastInstStage) track("funnel", { flow: "ai_install", step: st });
+    lastInstStage = st;
+  });
 
   function enterApp() {
     if (cfgTimer) { clearInterval(cfgTimer); cfgTimer = null; }
