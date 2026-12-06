@@ -10,7 +10,7 @@ BIZZTALK làm việc với giấy tờ quan trọng (CCCD, sao kê, hợp đồn
 | Hỏi tài liệu bằng AI (bản Đầy đủ) | **Không.** AI (Ollama) chạy ngay trên máy. |
 | Chế độ nâng cao (API key riêng của bạn) | **Có, chỉ khi bạn bật**, và app **hỏi lại trước MỖI lần gửi**, cho xem trước sẽ gửi gì. |
 | Chuyển file điện thoại ↔ máy tính | Chỉ trong Wi-Fi nhà bạn, không qua Internet. |
-| Kiểm tra bản mới | Chỉ hỏi GitHub "bản mới nhất là số mấy", không gửi gì về bạn. |
+| Kiểm tra / tải bản mới | Tối đa mỗi ngày một lần, chỉ hỏi GitHub "bản mới nhất là số mấy", không gửi gì về bạn (tắt được trong Cài đặt). Bản mới chỉ được cài khi **đúng chữ ký** của BIZZTALK. |
 | Thống kê ẩn danh "Giúp cải thiện BIZZTALK" | **Tắt sẵn.** Chỉ gửi khi bạn đồng ý; chỉ gồm số đếm và mã tính năng, **không bao giờ** có tên file, nội dung, câu hỏi hay thông tin cá nhân. Xem / xoá / tắt trong Cài đặt. |
 | Góp ý | Chỉ khi bạn tự viết và bấm Gửi. |
 | Tải mô hình AI / Ollama lần đầu | Tải từ ollama.com, huggingface.co qua HTTPS. |
@@ -56,6 +56,11 @@ BIZZTALK không có tài khoản, không có quảng cáo, không bán dữ li�
 
 **Báo lỗi**
 - "Sao chép thông tin để báo lỗi" tự che tên người dùng trong đường dẫn và các chuỗi giống API key trước khi bạn dán đi.
+
+**Tự cập nhật**
+- Gói cập nhật được ký bằng khoá riêng của dự án. Khoá công khai nằm sẵn trong app, nên file sai chữ ký (bị tráo, bị sửa) bị **từ chối, không cài**.
+- Chỉ tải qua HTTPS từ trang phát hành GitHub. Chỉ cài bản **mới hơn** bản đang dùng.
+- Giao diện app không có quyền gọi trình cập nhật trực tiếp; chỉ phần lõi làm việc này. Chi tiết ở `CAP-NHAT.md`.
 
 **Bản phát hành**
 - Build trên máy chủ GitHub từ đúng mã nguồn; cài thư viện đúng phiên bản đã khoá (`npm ci`).

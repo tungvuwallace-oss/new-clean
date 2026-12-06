@@ -21,7 +21,7 @@ Hướng dẫn đầy đủ có hình: xem `HUONG-DAN-CAI-DAT.md` (Mac) và `HUO
 
 ## Cập nhật
 
-Cài bản mới đè lên bản cũ — tài liệu, cài đặt và lịch sử hỏi đáp được giữ nguyên. Trong app: **Cài đặt → Giới thiệu → Kiểm tra bản mới**.
+Cài bản mới đè lên bản cũ — tài liệu, cài đặt và lịch sử hỏi đáp được giữ nguyên. Đã có bản hỗ trợ tự cập nhật thì chỉ cần bấm **Cập nhật ngay** khi app báo (hoặc **Cài đặt → Giới thiệu → Kiểm tra bản mới**); app kiểm tra chữ ký trước khi cài. Trên Mac, nhớ kéo BIZZTALK vào thư mục Ứng dụng (Applications) để tự cập nhật được.
 
 ## Kiểm tra file tải về (không bắt buộc)
 

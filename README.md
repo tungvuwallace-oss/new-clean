@@ -1378,3 +1378,13 @@ npm run tauri icon src-tauri/icons/source.png
 > `papers.json` trên máy — không lưu số CCCD hay họ tên. Mở từ câu lệnh (“nhắc hạn bảo hiểm xe”), từ “Mở bằng
 > BIZZTALK”, và tìm file có tên giống giấy tờ trên máy. Verify: `npm run test:papers`, 87 test Rust, kiểm tra Full +
 > Windows, Playwright (đọc ngày từ file bảo hiểm, nhập sai ngày, thông báo, băng nhắc).
+
+> **Tự cập nhật trong app (không cần tài khoản Apple/Microsoft).** `update.rs` dùng `tauri-plugin-updater` với
+> khoá ký riêng của dự án (minisign): khoá công khai build sẵn vào app (`BIZZTALK_UPDATER_PUBKEY`), gói sai chữ ký
+> bị từ chối. Mỗi bản phát hành có `latest-full.json` / `latest-lite.json` nên Gọn nhẹ chỉ lên Gọn nhẹ. App tự hỏi
+> GitHub tối đa mỗi ngày một lần (tắt được), hiện băng “Đã có BIZZTALK x.y.z — Cập nhật ngay” ở Trang chủ, tải có
+> thanh tiến độ, rồi khởi động lại; lỗi được nói bằng lời dễ hiểu (Mac chạy từ .dmg → nhắc kéo vào Applications;
+> sai chữ ký → không cài). Giao diện không có quyền gọi trình cập nhật, chỉ lõi Rust. Workflow phát hành ghi số
+> phiên bản từ tag vào cả 3 file, ký gói, tạo file `latest-*.json` (`tools/phat-hanh/`). Bản build chưa có khoá vẫn
+> dùng nút “Tải bản mới” như cũ. Cách tạo khoá và đặt Secrets: [CAP-NHAT.md](CAP-NHAT.md). Verify: 91 test Rust,
+> `test:update`, `test:phathanh`, kiểm tra Full + Windows, Playwright (tải thành công → khởi động lại; sai chữ ký → báo lỗi).

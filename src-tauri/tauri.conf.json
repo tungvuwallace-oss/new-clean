@@ -78,7 +78,8 @@
     "active": true,
     "targets": [
       "nsis",
-      "dmg"
+      "dmg",
+      "app"
     ],
     "resources": {
       "resources/models": "models"
@@ -153,5 +154,11 @@
         "rank": "Alternate"
       }
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "windows": { "installMode": "passive" }
+    }
   }
 }

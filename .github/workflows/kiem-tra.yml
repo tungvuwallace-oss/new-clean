@@ -26,7 +26,7 @@ jobs:
       - name: Test giao diện (logic)
         shell: bash
         run: |
-          for t in models intent docread work study cite release openwith diag month security telemetry papers; do npm run -s test:$t; done
+          for t in models intent docread work study cite release openwith diag month security telemetry papers update phathanh; do npm run -s test:$t; done
       - run: npm run build
       - name: Test lõi (Rust, bản Gọn nhẹ)
         working-directory: src-tauri

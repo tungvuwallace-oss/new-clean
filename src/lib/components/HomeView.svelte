@@ -13,6 +13,7 @@
   import { parseIntent, intentFromAi, type Intent } from "../intent";
   import { formatBytes } from "../format";
   import { urgentPapers } from "../stores/papers";
+  import { updateState, updateBannerHidden, installNow } from "../stores/update";
   import { KIND_ICON, KIND_LABEL, leftText, todayVN } from "../papers";
 
   let name = $state("");
@@ -251,6 +252,24 @@
       </button>
     </div>
 
+    {#if $updateState.kind === "newer" && !$updateBannerHidden}
+      {@const u = $updateState}
+      <div class="updbar" role="status">
+        <span>🎉 Đã có <b>BIZZTALK {u.version}</b> — bản mới, sửa lỗi và thêm tính năng.</span>
+        {#if u.inApp}
+          <button class="updgo" onclick={installNow}>Cập nhật ngay</button>
+        {:else}
+          <button class="updgo" onclick={() => section.set("settings")}>Xem</button>
+        {/if}
+        <button class="updlater" onclick={() => updateBannerHidden.set(true)}>Để sau</button>
+      </div>
+    {:else if $updateState.kind === "downloading"}
+      <div class="updbar" role="status"><span>⬇️ Đang tải bản {$updateState.version}… {$updateState.pct ?? ""}{$updateState.pct !== null ? "%" : ""}</span></div>
+    {:else if $updateState.kind === "ready"}
+      <div class="updbar" role="status"><span>✓ Đã cài xong bản {$updateState.version}.</span><button class="updgo" onclick={() => section.set("settings")}>Khởi động lại</button></div>
+    {:else if $updateState.kind === "error" && !$updateBannerHidden}
+      <div class="updbar err" role="status"><span>{$updateState.message}</span><button class="updlater" onclick={() => updateBannerHidden.set(true)}>Đóng</button></div>
+    {/if}
     {#if $urgentPapers.length}
       {@const p = $urgentPapers[0]}
       <button class="paperwarn" onclick={() => openTool("papers", "papers")}>
@@ -313,9 +332,15 @@
   .tile.locked { opacity: 0.7; }
   .tt { font-size: 17.5px; font-weight: 700; }
   .ts { font-size: 14.5px; color: #a9b5d3; }
+  .updbar { margin: auto 0 -6px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: 14px; border: 1px solid rgba(92, 162, 247, 0.5); background: rgba(92, 162, 247, 0.12); color: #cfe2ff; font-size: 15.5px; line-height: 1.4; }
+  .updbar.err { border-color: rgba(229, 72, 77, 0.5); background: rgba(229, 72, 77, 0.1); color: #ffc4c4; }
+  .updbar span { flex: 1; min-width: 220px; }
+  .updgo { min-height: 40px; padding: 0 16px; border: none; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; font-size: 15px; }
+  .updlater { min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: transparent; color: var(--ink-soft); font-size: 14.5px; }
+  .updbar + .paperwarn { margin-top: 0; }
   .paperwarn { margin: auto 0 -6px; align-self: stretch; text-align: left; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(245, 184, 61, 0.55); background: rgba(245, 184, 61, 0.12); color: #ffe2a3; font-size: 16px; line-height: 1.4; cursor: pointer; }
   .paperwarn .go { margin-left: auto; font-weight: 700; color: #ffd983; }
-  .paperwarn + .month { margin-top: 0; }
+  .paperwarn + .month, .updbar + .month { margin-top: 0; }
   .month { margin: auto 4px -8px; font-size: 15px; color: #b9ccff; }
   .lowdisk { margin: 0 4px -8px; font-size: 15px; font-weight: 600; color: #ffb4a8; }
   .month + .lowdisk { margin-top: 0; }

@@ -24,7 +24,9 @@
     "test:month": "node --experimental-strip-types src/lib/month.test.mjs",
     "test:security": "node --experimental-strip-types src/lib/security.test.mjs",
     "test:telemetry": "node --experimental-strip-types src/lib/telemetry.test.mjs",
-    "test:papers": "node --experimental-strip-types src/lib/papers.test.mjs"
+    "test:papers": "node --experimental-strip-types src/lib/papers.test.mjs",
+    "test:update": "node --experimental-strip-types src/lib/update.test.mjs",
+    "test:phathanh": "node tools/phat-hanh/latest-json.test.mjs"
   },
   "dependencies": {
     "@fontsource/be-vietnam-pro": "^5.3.0",

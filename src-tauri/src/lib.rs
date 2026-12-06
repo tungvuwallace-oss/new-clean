@@ -20,6 +20,7 @@ mod openwith;
 mod backup;
 mod secure;
 mod telemetry;
+mod update;
 #[cfg(test)]
 mod eval;
 mod audio;
@@ -4087,6 +4088,9 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
+        // Public key comes from the build (update.rs); without it the updater stays unused.
+        .plugin(tauri_plugin_updater::Builder::new().pubkey(update::pubkey()).build())
+        .manage(update::Pending::default())
         .plugin(
             // Quick file search from anywhere: brings BIZZTALK forward with the search box open.
             tauri_plugin_global_shortcut::Builder::new()
@@ -4219,6 +4223,10 @@ pub fn run() {
             undo_folder_sort,
             has_sort_undo,
             build_flavor,
+            update::update_supported,
+            update::update_check,
+            update::update_install,
+            update::update_restart,
             propose_rule_sort,
             delete_index,
             list_dir,

@@ -1575,3 +1575,14 @@ export async function backupInspect(path: string, password?: string): Promise<Ba
 export async function backupRestore(path: string, password?: string): Promise<string[]> {
   return await invoke<string[]>("backup_restore", { path, password: password || null });
 }
+
+// ---- In-app update (update.rs) -------------------------------------------
+export interface UpdateInfo { version: string; notes: string | null; date: string | null }
+/** True when this build has the update key + releases repository built in. */
+export const updateSupported = () => tool<boolean>("update_supported", {}, () => false);
+export const updateCheck = () => invoke<UpdateInfo | null>("update_check");
+export const updateInstall = () => invoke<void>("update_install");
+export const updateRestart = () => invoke<void>("update_restart");
+export async function onUpdateProgress(cb: (p: { done: number; total: number | null }) => void): Promise<UnlistenFn> {
+  return await listen<{ done: number; total: number | null }>("update-progress", (e) => cb(e.payload));
+}

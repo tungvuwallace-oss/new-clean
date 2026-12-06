@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         target:
-          - { runner: macos-15, os: Mac-AppleSilicon, bundle: dmg, ext: dmg }
-          - { runner: macos-15-intel, os: Mac-Intel, bundle: dmg, ext: dmg }
-          - { runner: windows-latest, os: Windows, bundle: nsis, ext: exe }
+          - { runner: macos-15, os: Mac-AppleSilicon, bundle: dmg, ext: dmg, plat: darwin-aarch64 }
+          - { runner: macos-15-intel, os: Mac-Intel, bundle: dmg, ext: dmg, plat: darwin-x86_64 }
+          - { runner: windows-latest, os: Windows, bundle: nsis, ext: exe, plat: windows-x86_64 }
         flavor: [full, lite]
     runs-on: ${{ matrix.target.runner }}
     env:
@@ -25,6 +25,11 @@ jobs:
       # Địa chỉ nhận thống kê ẩn danh (chỉ gửi khi người dùng đồng ý). Đặt ở
       # Settings → Secrets and variables → Actions → Variables. Để trống = bản này không gửi gì.
       BIZZTALK_TELEMETRY_URL: ${{ vars.BIZZTALK_TELEMETRY_URL }}
+      # Tự cập nhật trong app (xem CAP-NHAT.md). Khoá BÍ MẬT ở Secrets, khoá CÔNG KHAI ở Variables.
+      # Thiếu một trong hai = bản này không tự cập nhật được (vẫn có nút "Tải bản mới").
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      BIZZTALK_UPDATER_PUBKEY: ${{ vars.BIZZTALK_UPDATER_PUBKEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,13 +42,24 @@ jobs:
           key: ${{ matrix.flavor }}
       # npm ci: exactly the versions in package-lock.json, checked against their hashes.
       - run: npm ci
+      # Số phiên bản lấy từ tag (v1.2.0 → 1.2.0), để tự cập nhật không lặp lại mãi.
+      - name: Đặt số phiên bản
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node tools/phat-hanh/dat-phien-ban.mjs "${{ github.ref_name }}"
       - name: Build (${{ matrix.flavor }})
         shell: bash
         run: |
-          if [ "${{ matrix.flavor }}" = "lite" ]; then
-            npm run tauri:build:lite
+          extra=()
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ] && [ -n "$BIZZTALK_UPDATER_PUBKEY" ]; then
+            node -e 'require("fs").writeFileSync("updater.conf.json", JSON.stringify({bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:process.env.BIZZTALK_UPDATER_PUBKEY}}}))'
+            extra=(--config updater.conf.json)
           else
-            npm run tauri build
+            unset BIZZTALK_UPDATER_PUBKEY
+          fi
+          if [ "${{ matrix.flavor }}" = "lite" ]; then
+            npx tauri build --config src-tauri/tauri.lite.conf.json "${extra[@]}" -- --no-default-features
+          else
+            npx tauri build "${extra[@]}"
           fi
       - name: Đặt tên file dễ hiểu
         shell: bash
@@ -52,6 +68,18 @@ jobs:
           mkdir -p out
           f=$(ls src-tauri/target/release/bundle/${{ matrix.target.bundle }}/*.${{ matrix.target.ext }} | head -1)
           cp "$f" "out/BIZZTALK-${GITHUB_REF_NAME}-${{ matrix.target.os }}-${kind}.${{ matrix.target.ext }}"
+          # Gói tự cập nhật + chữ ký (chỉ có khi đã đặt khoá ký).
+          if [ "${{ matrix.target.bundle }}" = "dmg" ]; then
+            u=$(ls src-tauri/target/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -1 || true)
+            ufile="BIZZTALK-${GITHUB_REF_NAME}-${{ matrix.target.os }}-${kind}.app.tar.gz"
+          else
+            u="$f"
+            ufile="BIZZTALK-${GITHUB_REF_NAME}-${{ matrix.target.os }}-${kind}.exe"
+          fi
+          if [ -n "$u" ] && [ -f "$u.sig" ]; then
+            [ "$u" != "$f" ] && cp "$u" "out/$ufile"
+            UFILE="$ufile" SIG="$u.sig" node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({platform:"${{ matrix.target.plat }}",flavor:"${{ matrix.flavor }}",file:process.env.UFILE,signature:fs.readFileSync(process.env.SIG,"utf8")}))' "out/upd-${{ matrix.target.plat }}-${{ matrix.flavor }}.json"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.target.os }}-${{ matrix.flavor }}
@@ -74,6 +102,12 @@ jobs:
           merge-multiple: true
       # Mã kiểm tra: người tải so được file có đúng là file do GitHub build ra không
       # (xem BAO-MAT.md, mục "Kiểm tra file tải về").
+      # latest-full.json / latest-lite.json: app đọc file này để biết có bản mới và tải đúng gói.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: File tự cập nhật
+        run: node tools/phat-hanh/latest-json.mjs dist-release "${{ github.repository }}" "${{ github.ref_name }}"
       - name: Mã kiểm tra SHA-256
         run: cd dist-release && sha256sum BIZZTALK-* > SHA256SUMS.txt && cat SHA256SUMS.txt
       # Chứng nhận nguồn gốc: ký rằng file được build từ đúng mã nguồn, đúng tag này.

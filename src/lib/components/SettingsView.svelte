@@ -21,7 +21,8 @@
   import { formatBytes } from "../format";
   import { report as diagReport } from "../diag";
   import { copyPath } from "../bridge";
-  import { RELEASES_REPO, checkForUpdate, type UpdateCheck } from "../release";
+  import { RELEASES_REPO } from "../release";
+  import { updateState, autoUpdateCheck, checkNow, installNow, restartNow, setAutoUpdateCheck } from "../stores/update";
   import { securityItems, securityScore, diskSettingsUrl, type SecurityReport, type SecItem } from "../security";
   import { securityCheck, osPlatform, openSettingsUrl } from "../bridge";
   import { openTool } from "../stores/ui";
@@ -211,8 +212,6 @@
 
   // About & updates.
   let appVersion = $state("");
-  let update = $state<UpdateCheck | null>(null);
-  let checking = $state(false);
   onMount(async () => {
     try {
       appVersion = (await ping()).version;
@@ -220,11 +219,6 @@
       /* dev without the core */
     }
   });
-  async function checkUpdate() {
-    checking = true;
-    update = await checkForUpdate(appVersion || "0.0.0");
-    checking = false;
-  }
 
   // "Kiểm tra bảo mật".
   let secBusy = $state(false);
@@ -236,8 +230,7 @@
     try {
       const p = await osPlatform();
       secOs = p === "macos" || p === "windows" ? p : "other";
-      const [r, up] = await Promise.all([securityCheck(), RELEASES_REPO ? checkForUpdate(appVersion || "0.0.0") : Promise.resolve(null)]);
-      if (up) update = up;
+      const [r, up] = await Promise.all([securityCheck(), RELEASES_REPO ? checkNow() : Promise.resolve(null)]);
       secItems = securityItems(r as SecurityReport, secOs, up?.kind === "newer" ? up.version : null);
       const sc = securityScore(secItems);
       track("feature", { name: "security_check", ok: sc.ok, total: sc.total, disk: (r as SecurityReport).disk_encryption });
@@ -250,7 +243,11 @@
     if (i.action === "disk" && secOs !== "other") await openSettingsUrl(diskSettingsUrl(secOs));
     else if (i.action === "vault") openTool("vault", "vault");
     else if (i.action === "transfer") openTool("transfer", "transfer");
-    else if (i.action === "update" && update?.kind === "newer") await openExternal(update.url);
+    else if (i.action === "update") {
+      const u = $updateState;
+      if (u.kind === "newer" && u.inApp) await installNow();
+      else if (u.kind === "newer") await openExternal(u.url);
+    }
     else if (i.action === "backup") {
       if (i.actionLabel?.includes("mật khẩu")) bkLock = true;
       document.getElementById("bk-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -644,19 +641,42 @@
       </p>
       <p class="disclaimer">{$t("about.privacy")}</p>
       {#if RELEASES_REPO}
+        {@const u = $updateState}
         <div class="about-row">
-          <button class="refresh big" onclick={checkUpdate} disabled={checking}>{checking ? $t("about.checking") : $t("about.check")}</button>
-          {#if update?.kind === "latest"}
+          <button class="refresh big" onclick={() => checkNow()} disabled={u.kind === "checking" || u.kind === "downloading"}>{u.kind === "checking" ? $t("about.checking") : $t("about.check")}</button>
+          {#if u.kind === "latest"}
             <span class="ok">{$t("about.latest")}</span>
-          {:else if update?.kind === "newer"}
-            {@const u = update}
-            <span class="new">{$t("about.newer", { v: u.version })}</span>
-            <button class="psave" onclick={() => openExternal(u.url)}>{$t("about.download")}</button>
-          {:else if update?.kind === "failed"}
+          {:else if u.kind === "newer"}
+            <span class="new">{$t("about.newer", { v: u.version })}{u.date ? ` (${u.date})` : ""}</span>
+            {#if u.inApp}
+              <button class="psave" onclick={installNow}>Cập nhật ngay</button>
+            {:else}
+              <button class="psave" onclick={() => openExternal(u.url)}>{$t("about.download")}</button>
+            {/if}
+          {:else if u.kind === "failed"}
             <span class="muted">{$t("about.failed")}</span>
           {/if}
         </div>
-        {#if update?.kind === "newer"}<p class="disclaimer">{$t("about.keep")}</p>{/if}
+        {#if u.kind === "downloading"}
+          <div class="upd" role="status">
+            <span>Đang tải bản {u.version}… {u.text}</span>
+            <div class="upd-bar"><div class="upd-fill" class:indet={u.pct === null} style:width={u.pct === null ? "35%" : `${u.pct}%`}></div></div>
+            <span class="muted">App kiểm tra chữ ký của file trước khi cài. Đừng tắt máy.</span>
+          </div>
+        {:else if u.kind === "ready"}
+          <div class="about-row">
+            <span class="ok">✓ Đã cài xong bản {u.version}.</span>
+            <button class="psave" onclick={restartNow}>Khởi động lại để dùng bản mới</button>
+          </div>
+        {:else if u.kind === "error"}
+          <p class="bk-err">{u.message}</p>
+          <div class="about-row"><button class="refresh" onclick={() => openExternal(u.url)}>{$t("about.download")}</button></div>
+        {/if}
+        {#if u.kind === "newer"}
+          {#if u.notes}<p class="disclaimer">{u.notes.slice(0, 300)}</p>{/if}
+          <p class="disclaimer">{u.inApp ? "App tự tải, kiểm tra chữ ký rồi cài — tài liệu, cài đặt và lịch sử được giữ nguyên." : $t("about.keep")}</p>
+        {/if}
+        <label class="upd-auto"><input type="checkbox" checked={$autoUpdateCheck} onchange={(e) => setAutoUpdateCheck(e.currentTarget.checked)} /> Tự kiểm tra bản mới mỗi ngày (chỉ hỏi GitHub số phiên bản mới nhất, không gửi gì về bạn)</label>
       {/if}
       <div class="about-row">
         <button class="refresh big" onclick={copyDiag}>{$t("about.diag")}</button>
@@ -708,6 +728,13 @@
   .sec-body { flex: 1; min-width: 0; }
   .sec-body b { display: block; font-size: 14px; color: var(--ink); font-weight: 620; }
   .sec-body small { display: block; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; margin-top: 2px; }
+  .upd { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; font-size: 15px; }
+  .upd-bar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; max-width: 480px; }
+  .upd-fill { height: 100%; background: var(--accent); border-radius: 6px; transition: width 0.3s; }
+  .upd-fill.indet { animation: upd-move 1.4s ease-in-out infinite; }
+  @keyframes upd-move { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .upd-auto { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; line-height: 1.45; color: var(--ink-soft); margin: 6px 0 12px; }
+  .upd-auto input { width: 18px; height: 18px; accent-color: var(--accent); flex-shrink: 0; margin-top: 2px; }
   .about-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   .about-row .ok { color: var(--ok, #34c759); font-size: 13px; }
   .about-row .new { color: var(--accent); font-size: 13px; font-weight: 600; }
